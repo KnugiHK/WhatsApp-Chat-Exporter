@@ -881,6 +881,14 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
     return cursor
 
 
+def _to_html_media_path(path: str, media_folder: str) -> str:
+    """Convert a filesystem media path into a browser-safe relative POSIX path."""
+    if os.path.isabs(media_folder):
+        rel_root = os.path.dirname(os.path.normpath(media_folder))
+        path = os.path.relpath(path, rel_root)
+    return Path(path).as_posix()
+
+
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
     """Process a single media file."""
@@ -952,7 +960,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             )
         else:
             final_path = file_path
-        message.data = final_path
+        message.data = _to_html_media_path(final_path, media_folder)
     else:
         message.data = "The media has not been downloaded" if file_path is None else "The media is missing"
         message.mime = "media"
@@ -966,7 +974,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if not os.path.isfile(thumb_path):
             with open(thumb_path, "wb") as f:
                 f.write(content["thumbnail"])
-        message.thumb = thumb_path
+        message.thumb = _to_html_media_path(thumb_path, media_folder)
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
