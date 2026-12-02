@@ -194,7 +194,7 @@ def process_message_continuation(line, index, chat):
 def prompt_for_user_identification(name):
     """Ask the user if the given name is their username"""
     while True:
-        ans = input(f"Is '{name}' you? (Y/N)").lower()
+        ans = input(f"\nIs '{name}' you? (Y/N)").lower()
         if ans == "y":
             return name
         elif ans == "n":
