@@ -174,6 +174,9 @@ def process_new_message(dt, content, index, chat, you, file_path,
         if message.lstrip().startswith("\u200e"):
             content = message.strip()
             is_metadata = True
+        if message.strip() == "":
+            # System message with no content, possibly indicating grouped photos.
+            return you, user_identification_done
 
     if is_metadata:
         msg.data = content

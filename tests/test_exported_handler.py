@@ -44,6 +44,23 @@ def test_trailing_newline_is_not_rendered_as_line_break(tmp_path):
     assert message.data == " hello"
 
 
+def test_empty_message_line_is_ignored(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice:\n"
+        "12/03/2024, 09:17 - Bob: Hello\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 1
+    assert messages[0].data.strip() == "Hello"
+
+
 def test_ios_metadata_with_contact_prefix_is_not_a_user_message(tmp_path):
     chat_file = tmp_path / "chat.txt"
     chat_file.write_text(
