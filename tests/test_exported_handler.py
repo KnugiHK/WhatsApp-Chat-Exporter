@@ -1,7 +1,7 @@
 import pytest
 from datetime import datetime
 from Whatsapp_Chat_Exporter import exported_handler
-from Whatsapp_Chat_Exporter.data_model import ChatCollection
+from Whatsapp_Chat_Exporter.data_model import ChatCollection, Message
 
 
 
@@ -204,3 +204,239 @@ def test_ios_unrecognized_timestamp_raises_value_error(tmp_path):
 
     with pytest.raises(ValueError, match="Line 1"):
         exported_handler.messages(str(chat_file), ChatCollection())
+
+
+def test_android_system_message_without_colon(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:15 - Messages and calls are end-to-end encrypted.\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    message = next(iter(data.get_chat("ExportedChat").values()))
+    assert message.meta is True
+    assert message.from_me is False
+    assert message.data.strip() == "Messages and calls are end-to-end encrypted."
+
+
+def test_media_omitted_message(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: <Media omitted>\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    message = next(iter(data.get_chat("ExportedChat").values()))
+    assert message.data == "The media is omitted in the chat"
+    assert message.mime == "media"
+    assert message.meta is True
+
+
+def test_attached_file_existing_known_mime(tmp_path):
+    attachment = tmp_path / "photo.jpg"
+    attachment.write_bytes(b"fake image bytes")
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: photo.jpg (file attached)\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    message = next(iter(data.get_chat("ExportedChat").values()))
+    assert message.media is True
+    assert message.data == str(attachment)
+    assert message.mime == "image/jpeg"
+
+
+def test_attached_file_existing_unknown_mime_falls_back_to_octet_stream(tmp_path):
+    attachment = tmp_path / "archive.unknownext123"
+    attachment.write_bytes(b"binary data")
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: archive.unknownext123 (file attached)\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    message = next(iter(data.get_chat("ExportedChat").values()))
+    assert message.media is True
+    assert message.data == str(attachment)
+    assert message.mime == "application/octet-stream"
+
+
+def test_attached_file_missing(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: missing.jpg (file attached)\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    message = next(iter(data.get_chat("ExportedChat").values()))
+    assert message.media is True
+    assert message.data == "The media is missing"
+    assert message.mime == "media"
+    assert message.meta is True
+
+
+def test_continuation_line_sets_caption_for_media_message(tmp_path):
+    attachment = tmp_path / "photo.jpg"
+    attachment.write_bytes(b"fake image bytes")
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: photo.jpg (file attached)\n"
+        "Sunset at the beach\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 1
+    assert messages[0].media is True
+    assert messages[0].caption == "Sunset at the beach"
+
+
+def test_multiple_continuation_lines_append_with_br(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: Line 1\n"
+        "Line 2\n"
+        "Line 3\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 1
+    assert messages[0].data == " Line 1<br>Line 2<br>Line 3"
+
+
+def test_leading_blank_lines_before_first_message_are_ignored(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "\n"
+        "   \n"
+        "12/03/2024, 09:16 - Alice: Hello\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 1
+    assert messages[0].data == " Hello"
+
+
+def test_user_identification_prompt_yes(tmp_path, monkeypatch):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: Hi\n"
+        "12/03/2024, 09:17 - Bob: Hello\n",
+        encoding="utf8",
+    )
+    monkeypatch.setattr("builtins.input", lambda _: "y")
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=False
+    )
+
+    chat = data.get_chat("ExportedChat")
+    messages = list(chat.values())
+    assert chat.name == "Bob"
+    assert messages[0].from_me is True
+    assert messages[1].from_me is False
+
+
+def test_user_identification_prompt_no_infers_you_from_other_sender(tmp_path, monkeypatch):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: Hi\n"
+        "12/03/2024, 09:17 - Alice: Are you there?\n"
+        "12/03/2024, 09:18 - Bob: Yes!\n",
+        encoding="utf8",
+    )
+    prompts = []
+
+    def fake_input(prompt):
+        prompts.append(prompt)
+        return "n"
+
+    monkeypatch.setattr("builtins.input", fake_input)
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=False
+    )
+
+    chat = data.get_chat("ExportedChat")
+    messages = list(chat.values())
+    assert len(prompts) == 1
+    assert chat.name == "Alice"
+    assert messages[0].from_me is False
+    assert messages[1].from_me is False
+    assert messages[2].from_me is True
+
+
+def test_prompt_for_user_identification_retries_until_valid(monkeypatch):
+    answers = iter(["invalid", "", "Y"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert exported_handler.prompt_for_user_identification("Alice") == "Alice"
+
+    answers = iter(["x", "N"])
+    monkeypatch.setattr("builtins.input", lambda _: next(answers))
+    assert exported_handler.prompt_for_user_identification("Alice") == ""
+
+
+def test_ios_non_breaking_space_in_timestamp(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "[30/5/2026, 9:51:50\u00a0PM] Ching: Hi\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    message = next(iter(data.get_chat("ExportedChat").values()))
+    assert message.timestamp == datetime(2026, 5, 30, 21, 51, 50).timestamp()
+    assert message.time == "21:51"
+
+
+def test_process_message_content_handles_crlf():
+    msg = Message(
+        from_me=True,
+        timestamp=0,
+        time="00:00",
+        key_id=0,
+        received_timestamp=None,
+        read_timestamp=None,
+    )
+
+    exported_handler.process_message_content(msg, " line1\r\nline2\r\n", "chat.txt")
+
+    assert msg.data == " line1<br>line2"
