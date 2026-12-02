@@ -36,6 +36,8 @@ def _parse_ios_zh_timestamp(text):
 
 # Pluggable iOS timestamp parsers: each takes the string inside [...]
 # and returns a datetime (or returns None / raises ValueError if unmatched).
+# See https://github.com/KnugiHK/WhatsApp-Chat-Exporter/wiki/Exported-Chat
+# for guidelines on how to add custom parsers for other languages or formats.
 IOS_TIMESTAMP_PARSERS = [
     _parse_ios_en_timestamp,
     _parse_ios_zh_timestamp,
