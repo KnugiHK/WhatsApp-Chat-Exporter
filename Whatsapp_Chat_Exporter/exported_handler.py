@@ -145,6 +145,7 @@ def process_message_content(msg, message, file_path):
     elif "(file attached)" in message:
         process_attached_file(msg, message, file_path)
     else:
+        message = message.removesuffix("\r\n").removesuffix("\n")
         msg.data = message.replace("\r\n", "<br>").replace("\n", "<br>")
 
 
