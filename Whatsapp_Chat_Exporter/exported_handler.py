@@ -9,7 +9,79 @@ from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import Device, convert_time_unit
 
 
-def messages(path, data, assume_first_as_me=False):
+def _normalize_spaces(text):
+    return text.replace("\u202f", " ").replace("\u00a0", " ").strip()
+
+
+def _parse_ios_en_timestamp(text):
+    normalized = _normalize_spaces(text)
+    for fmt in ("%d/%m/%Y, %I:%M:%S %p", "%d/%m/%Y, %H:%M:%S"):
+        try:
+            return datetime.strptime(normalized, fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_ios_zh_timestamp(text):
+    normalized = _normalize_spaces(text)
+    if "上午" in normalized:
+        normalized = normalized.replace("上午", "AM", 1)
+    elif "下午" in normalized:
+        normalized = normalized.replace("下午", "PM", 1)
+    else:
+        return None
+    return datetime.strptime(normalized, "%d/%m/%Y %p%I:%M:%S")
+
+
+# Pluggable iOS timestamp parsers: each takes the string inside [...]
+# and returns a datetime (or returns None / raises ValueError if unmatched).
+IOS_TIMESTAMP_PARSERS = [
+    _parse_ios_en_timestamp,
+    _parse_ios_zh_timestamp,
+]
+
+
+def _parse_ios_timestamp(text, parsers):
+    for parser in parsers:
+        try:
+            dt = parser(text)
+            if dt is not None:
+                return dt
+        except ValueError:
+            continue
+    return None
+
+
+def _parse_line(line, ios_timestamp_parsers=None):
+    """
+    Parse a message header line for Android or iOS exported formats.
+
+    Returns:
+        Tuple of (datetime, content) if the line starts a new message, else None.
+    """
+    # Android format: "12/11/2026, 16:18 - Ching: Hi"
+    parts = line.split(" - ", 1)
+    if len(parts) > 1:
+        try:
+            return datetime.strptime(parts[0], "%d/%m/%Y, %H:%M"), parts[1]
+        except ValueError:
+            pass
+
+    # iOS format: "[2/12/2026, 4:18:50 PM] Ching: Hi"
+    stripped = line.lstrip("\u200e")
+    if stripped.startswith("["):
+        ios_parts = stripped[1:].split("] ", 1)
+        if len(ios_parts) > 1:
+            parsers = IOS_TIMESTAMP_PARSERS if ios_timestamp_parsers is None else ios_timestamp_parsers
+            dt = _parse_ios_timestamp(ios_parts[0], parsers)
+            if dt is not None:
+                return dt, ios_parts[1]
+
+    return None
+
+
+def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
     """
     Extracts messages from an exported WhatsApp chat file.
 
@@ -17,6 +89,7 @@ def messages(path, data, assume_first_as_me=False):
         path: Path to the exported chat file
         data: Data container object to store the parsed chat
         assume_first_as_me: If True, assumes the first message is sent from the user without asking
+        ios_timestamp_parsers: Optional iterable of callables to parse iOS timestamps
 
     Returns:
         Updated data container with extracted messages
@@ -37,7 +110,8 @@ def messages(path, data, assume_first_as_me=False):
             for index, line in enumerate(file):
                 you, user_identification_done = process_line(
                     line, index, chat, path, you,
-                    assume_first_as_me, user_identification_done
+                    assume_first_as_me, user_identification_done,
+                    ios_timestamp_parsers=ios_timestamp_parsers
                 )
                 pbar.update(1)
             total_time = pbar.format_dict['elapsed']
@@ -55,21 +129,22 @@ def _is_timestamp(text):
     return True
 
 
-def process_line(line, index, chat, file_path, you, assume_first_as_me, user_identification_done):
+def process_line(line, index, chat, file_path, you, assume_first_as_me,
+                 user_identification_done, ios_timestamp_parsers=None):
     """
     Process a single line from the chat file
 
     Returns:
         Tuple of (updated_you_value, updated_user_identification_done_flag)
     """
-    parts = line.split(" - ", 1)
+    parsed = _parse_line(line, ios_timestamp_parsers=ios_timestamp_parsers)
 
     # Check if this is a new message (has timestamp format). A continuation
-    # line can contain " - " too ("Option A - leaves at 7").
-    if len(parts) > 1 and _is_timestamp(parts[0]):
-        time = parts[0]
+    # line can contain " - " or "] " too.
+    if parsed is not None:
+        dt, content = parsed
         you, user_identification_done = process_new_message(
-            time, parts[1], index, chat, you, file_path,
+            dt, content, index, chat, you, file_path,
             assume_first_as_me, user_identification_done
         )
     else:
@@ -79,7 +154,7 @@ def process_line(line, index, chat, file_path, you, assume_first_as_me, user_ide
     return you, user_identification_done
 
 
-def process_new_message(time, content, index, chat, you, file_path,
+def process_new_message(dt, content, index, chat, you, file_path,
                         assume_first_as_me, user_identification_done):
     """
     Process a line that contains a new message
@@ -90,21 +165,29 @@ def process_new_message(time, content, index, chat, you, file_path,
     # Create a new message
     msg = Message(
         from_me=False,  # Will be updated later if needed
-        timestamp=datetime.strptime(time, "%d/%m/%Y, %H:%M").timestamp(),
-        time=time.split(", ")[1].strip(),
+        timestamp=dt.timestamp(),
+        time=dt.strftime("%H:%M"),
         key_id=index,
         received_timestamp=None,
         read_timestamp=None
     )
 
-    # Check if this is a system message (no name:message format)
-    if ":" not in content:
+    # Check if this is a system message
+    # On Android, it check if the message is not in the "name:message" format
+    # On iOS, exports can prefix system messages with a contact name. The left-to-
+    # right mark distinguishes these notices from regular "name: message" lines.
+    is_metadata = ":" not in content
+    if not is_metadata:
+        name, message = content.split(":", 1)
+        if message.lstrip().startswith("\u200e"):
+            content = message.strip()
+            is_metadata = True
+
+    if is_metadata:
         msg.data = content
         msg.meta = True
     else:
         # Process user message
-        name, message = content.strip().split(":", 1)
-
         # Handle user identification
         if you == "":
             if chat.name is None:
