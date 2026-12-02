@@ -121,14 +121,6 @@ def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
     return data
 
 
-def _is_timestamp(text):
-    try:
-        datetime.strptime(text, "%d/%m/%Y, %H:%M")
-    except ValueError:
-        return False
-    return True
-
-
 def process_line(line, index, chat, file_path, you, assume_first_as_me,
                  user_identification_done, ios_timestamp_parsers=None):
     """
