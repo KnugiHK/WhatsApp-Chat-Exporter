@@ -46,6 +46,14 @@ WTSEXPORTER_BANNER = f"""=======================================================
 ========================================================================================================"""
 
 
+# Media subdirectories to copy when --create-separated-media is enabled.
+# Unreferenced files in the original tree are ignored
+SEPARATED_MEDIA_FOLDERS_ANDROID = ("separated", "thumbnails", "vCards")
+SEPARATED_MEDIA_FOLDERS_IOS = (
+    "separated", os.path.join("Media", "Profile"), os.path.join("Message", "vCards")
+)
+
+
 def setup_argument_parser() -> ArgumentParser:
     """Set up and return the argument parser with all options."""
     parser = ArgumentParser(
@@ -642,11 +650,12 @@ def handle_media_directory(args) -> None:
             media_destination = os.path.basename(os.path.normpath(media_destination))
         media_path = os.path.join(args.output, media_destination)
 
-        if os.path.isdir(media_path):
-            logging.info(
-                f"WhatsApp directory already exists in output directory. Skipping...")
-        else:
-            if args.move_media:
+        if args.move_media:
+            # --move-media moves the complete folder, even in separated mode
+            if os.path.isdir(media_path):
+                logging.info(
+                    f"WhatsApp directory already exists in output directory. Skipping...")
+            else:
                 try:
                     logging.info(f"Moving media directory...",
                                  extra={"clear": True})
@@ -656,12 +665,35 @@ def handle_media_directory(args) -> None:
                 except PermissionError:
                     logging.warning("Cannot remove original WhatsApp directory. "
                                     "Perhaps the directory is opened?")
-            else:
-                logging.info(f"Copying media directory...",
-                             extra={"clear": True})
-                shutil.copytree(args.media, media_path)
-                logging.info(
-                    f"Media directory has been copied to the output directory")
+        elif getattr(args, "separate_media", False):
+            # Use getattr for partial test namespaces. In separated mode, only
+            # copy the referenced generated folders (overwriting stale ones)
+            # instead of duplicating the entire media tree.
+            logging.info(f"Copying generated media folders...",
+                         extra={"clear": True})
+            folders = (SEPARATED_MEDIA_FOLDERS_IOS
+                       if getattr(args, "ios", False)
+                       else SEPARATED_MEDIA_FOLDERS_ANDROID)
+            for folder in folders:
+                source = os.path.join(args.media, folder)
+                if os.path.isdir(source):
+                    shutil.copytree(
+                        source, os.path.join(media_path, folder),
+                        dirs_exist_ok=True
+                    )
+                else:
+                    logging.info(f"No {folder} folder in the media directory, skipping")
+            logging.info(
+                f"Generated media folders have been copied to the output directory")
+        elif os.path.isdir(media_path):
+            logging.info(
+                f"WhatsApp directory already exists in output directory. Skipping...")
+        else:
+            logging.info(f"Copying media directory...",
+                         extra={"clear": True})
+            shutil.copytree(args.media, media_path)
+            logging.info(
+                f"Media directory has been copied to the output directory")
 
 
 def create_output_files(args, data: ChatCollection) -> None:

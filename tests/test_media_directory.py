@@ -85,3 +85,149 @@ def test_handle_media_directory_moves_absolute_media_path(tmp_path):
 
     assert (output / "WhatsApp" / "photo.jpg").read_text() == "media"
     assert not source.exists()
+
+
+def test_handle_media_directory_separated_media_skips_original_tree(tmp_path):
+    """In separated mode only the referenced folders are copied (#239)."""
+    source = tmp_path / "source" / "WhatsApp"
+    output = tmp_path / "output"
+    source.mkdir(parents=True)
+    (source / "Message").mkdir()
+    (source / "Message" / "photo.jpg").write_text("original tree media")
+    (source / "separated" / "Alice").mkdir(parents=True)
+    (source / "separated" / "Alice" / "img.jpg").write_text("separated media")
+    (source / "thumbnails").mkdir()
+    (source / "thumbnails" / "abc.png").write_text("thumbnail")
+    (source / "vCards").mkdir()
+    (source / "vCards" / "Alice.vcf").write_text("vcard")
+    output.mkdir()
+
+    args = SimpleNamespace(
+        media=str(source),
+        output=str(output),
+        move_media=False,
+        separate_media=True,
+        ios=False,
+    )
+
+    handle_media_directory(args)
+
+    dest = output / "WhatsApp"
+    assert (dest / "separated" / "Alice" / "img.jpg").read_text() == "separated media"
+    assert (dest / "thumbnails" / "abc.png").read_text() == "thumbnail"
+    assert (dest / "vCards" / "Alice.vcf").read_text() == "vcard"
+    assert not (dest / "Message").exists()
+
+
+def test_handle_media_directory_separated_media_refreshes_existing_output(tmp_path):
+    """Re-runs refresh generated folders even when <OUTPUT>/<MEDIA> exists (#239)."""
+    source = tmp_path / "source" / "WhatsApp"
+    output = tmp_path / "output"
+    source.mkdir(parents=True)
+    (source / "separated" / "Alice").mkdir(parents=True)
+    (source / "separated" / "Alice" / "img.jpg").write_text("fresh")
+    (source / "vCards").mkdir()
+    (source / "vCards" / "Alice.vcf").write_text("fresh vcard")
+
+    existing_dest = output / "WhatsApp"
+    existing_dest.mkdir(parents=True)
+    (existing_dest / "separated" / "Alice").mkdir(parents=True)
+    (existing_dest / "separated" / "Alice" / "img.jpg").write_text("stale")
+    (existing_dest / "vCards").mkdir()
+    (existing_dest / "vCards" / "Alice.vcf").write_text("stale vcard")
+
+    args = SimpleNamespace(
+        media=str(source),
+        output=str(output),
+        move_media=False,
+        separate_media=True,
+        ios=False,
+    )
+
+    handle_media_directory(args)
+
+    assert (existing_dest / "separated" / "Alice" / "img.jpg").read_text() == "fresh"
+    assert (existing_dest / "vCards" / "Alice.vcf").read_text() == "fresh vcard"
+
+
+def test_handle_media_directory_separated_media_ios_folders(tmp_path):
+    """iOS exports reference separated/, Media/Profile/ and Message/vCards/ (#239)."""
+    source = tmp_path / "source" / "WhatsApp"
+    output = tmp_path / "output"
+    source.mkdir(parents=True)
+    (source / "Message" / "Media").mkdir(parents=True)
+    (source / "Message" / "Media" / "notes.txt").write_text("original tree media")
+    (source / "Message" / "vCards").mkdir()
+    (source / "Message" / "vCards" / "Alice.vcf").write_text("vcard")
+    (source / "Media" / "Profile").mkdir(parents=True)
+    (source / "Media" / "Profile" / "Photo.jpg").write_text("avatar")
+    (source / "separated" / "Alice").mkdir(parents=True)
+    (source / "separated" / "Alice" / "img.jpg").write_text("separated media")
+    output.mkdir()
+
+    args = SimpleNamespace(
+        media=str(source),
+        output=str(output),
+        move_media=False,
+        separate_media=True,
+        ios=True,
+    )
+
+    handle_media_directory(args)
+
+    dest = output / "WhatsApp"
+    assert (dest / "separated" / "Alice" / "img.jpg").read_text() == "separated media"
+    assert (dest / "Media" / "Profile" / "Photo.jpg").read_text() == "avatar"
+    assert (dest / "Message" / "vCards" / "Alice.vcf").read_text() == "vcard"
+    assert not (dest / "Message" / "Media").exists()
+
+
+def test_handle_media_directory_separated_media_missing_folder_tolerated(tmp_path):
+    """A missing generated folder is skipped instead of failing the export (#239)."""
+    source = tmp_path / "source" / "WhatsApp"
+    output = tmp_path / "output"
+    source.mkdir(parents=True)
+    (source / "separated" / "Alice").mkdir(parents=True)
+    (source / "separated" / "Alice" / "img.jpg").write_text("separated media")
+    output.mkdir()
+
+    args = SimpleNamespace(
+        media=str(source),
+        output=str(output),
+        move_media=False,
+        separate_media=True,
+        ios=False,
+    )
+
+    handle_media_directory(args)
+
+    dest = output / "WhatsApp"
+    assert (dest / "separated" / "Alice" / "img.jpg").read_text() == "separated media"
+    assert not (dest / "vCards").exists()
+
+
+def test_handle_media_directory_move_media_wins_over_separated_media(tmp_path):
+    """--move-media still moves the complete folder, even in separated mode (#239)."""
+    source = tmp_path / "source" / "WhatsApp"
+    output = tmp_path / "output"
+    source.mkdir(parents=True)
+    (source / "Message").mkdir()
+    (source / "Message" / "photo.jpg").write_text("media")
+    (source / "separated" / "Alice").mkdir(parents=True)
+    (source / "separated" / "Alice" / "img.jpg").write_text("separated media")
+    output.mkdir()
+
+    args = SimpleNamespace(
+        media=str(source),
+        output=str(output),
+        move_media=True,
+        separate_media=True,
+        ios=False,
+    )
+
+    handle_media_directory(args)
+
+    dest = output / "WhatsApp"
+    assert (dest / "Message" / "photo.jpg").read_text() == "media"
+    assert (dest / "separated" / "Alice" / "img.jpg").read_text() == "separated media"
+    assert not source.exists()
