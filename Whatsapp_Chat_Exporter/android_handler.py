@@ -887,6 +887,10 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         and message.message_type not in (2, 20)
     ):
         message.caption = str(message.data).replace(" <br>", "\n")
+        logging.warning(
+            f"The caption hit the fallback for message {message.key_id} in chat {current_chat.name}. "
+            f"Please report the message type ({message.message_type}) to the developers."
+        )
     message.media = True
 
     if os.path.isfile(file_path):
