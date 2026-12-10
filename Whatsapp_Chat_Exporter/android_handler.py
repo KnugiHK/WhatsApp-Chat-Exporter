@@ -953,7 +953,8 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
         logging.debug(
             f'Got sql error "{e}" in _execute_vcard_query_modern trying fallback.\n')
         rows = _execute_vcard_query_legacy(
-            c, filter_date, filter_chat, filter_empty)
+            c, filter_date, filter_chat, filter_empty,
+            data.get_system("jid_map_exists"))
 
     total_row_number = len(rows)
 
@@ -1014,7 +1015,7 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
     return c.fetchall()
 
 
-def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
+def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
     """Execute vCard query for legacy WhatsApp database schema."""
 
     # Build the filter conditions
@@ -1026,8 +1027,11 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "broadcast")
 
+    # Resolve LID chat JIDs to phone number JIDs the same way the message and
+    # media queries do, so the rows match the keys used in the ChatCollection.
+    remote_jid_selection, _ = get_jid_map_selection(jid_map_exists)
     query = f"""SELECT message_row_id,
-                jid.raw_string as key_remote_jid,
+                {remote_jid_selection} as key_remote_jid,
                 vcard,
                 message.text_data as media_name
              FROM message_vcard
@@ -1037,8 +1041,11 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
                     ON chat._id = message.chat_row_id
                 INNER JOIN jid
                     ON jid._id = chat.jid_row_id
+                INNER JOIN jid jid_global
+                    ON jid_global._id = chat.jid_row_id
                 LEFT JOIN jid jid_group
                     ON jid_group._id = message.sender_jid_row_id
+                {get_jid_map_join(jid_map_exists)}
             WHERE 1=1
                 {empty_filter}
                 {date_filter}
@@ -1060,8 +1067,12 @@ def _process_vcard_row(row, path, data):
         with open(file_path, "w", encoding="utf-8") as f:
             f.write(row["vcard"])
 
-    message = data.get_chat(row["key_remote_jid"]).get_message(
-        row["message_row_id"])
+    chat = data.get_chat(row["key_remote_jid"])
+    message = chat.get_message(row["message_row_id"]) if chat is not None else None
+    if message is None:
+        logging.warning(
+            f"vCard skipped, message {row['message_row_id']} in chat {row['key_remote_jid']} not found")
+        return
     message.data = (
         Markup("This media include the following vCard file(s):<br>")
         + Markup(f'<a href="{escape(file_path)}">{escape(media_name)}</a>')
