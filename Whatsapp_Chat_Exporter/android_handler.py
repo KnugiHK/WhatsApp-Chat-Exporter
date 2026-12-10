@@ -879,7 +879,8 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     # Copy the text data to caption if it is missing. This is done for
     # messages that have no caption, are not meta messages, and have
     # text data in message.data (2 = Audio, 20 = Stickers).
-    if (message.caption is None
+    if (
+        message.caption is None
         and not message.meta
         and message.data
         and message.message_type not in (2, 20)
