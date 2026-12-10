@@ -636,6 +636,10 @@ CRYPT14_OFFSETS = (
     {"iv": 67, "db": 196},
 )
 
+# 1, 25 = image/jpeg, 3, 28 = video/mp4, 9 = application/pdf, xlsx, docx,
+# 13, 62 = video/mp4 (GIF), 42, 43 = view-once image/video, 57 = image/jpeg
+MEDIA_WITH_CAPTION = {1, 3, 9, 13, 25, 28, 42, 43, 57, 62}
+
 
 class Crypt(IntEnum):
     CRYPT15 = 15

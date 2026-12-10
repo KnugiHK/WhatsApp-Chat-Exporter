@@ -13,7 +13,7 @@ from contextlib import closing
 from base64 import b64decode, b64encode
 from datetime import datetime
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
-from Whatsapp_Chat_Exporter.utility import MAX_SIZE, ROW_SIZE, JidType, Device, get_jid_map_join
+from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_join
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
 from Whatsapp_Chat_Exporter.utility import get_status_location, convert_time_unit, get_jid_map_selection
 from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files
@@ -415,9 +415,7 @@ def _process_single_message(data, content, table_message, timezone_offset):
         message.caption = content["media_caption"]
     elif table_message:
         # New schema
-        # 1, 25 = image/jpeg, 3, 28 = video/mp4, 9 = application/pdf, xlsx, docx,
-        # 13, 62 = video/mp4 (GIF), 42, 43 = view-once image/video, 57 = image/jpeg,
-        if content["media_wa_type"] in {1, 3, 9, 13, 25, 28, 42, 43, 57, 62} and content["data"] is not None:
+        if content["media_wa_type"] in MEDIA_WITH_CAPTION and content["data"] is not None:
             message.caption = content["data"]
         elif content["media_wa_type"] == 2 and content["transcription_text"] is not None:
             message.caption = f'"{content["transcription_text"]}"'
