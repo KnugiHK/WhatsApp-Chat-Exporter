@@ -636,9 +636,11 @@ CRYPT14_OFFSETS = (
     {"iv": 67, "db": 196},
 )
 
-# 1, 25 = image/jpeg, 3, 28 = video/mp4, 9 = application/pdf, xlsx, docx,
-# 13, 62 = video/mp4 (GIF), 42, 43 = view-once image/video, 57 = image/jpeg
-MEDIA_WITH_CAPTION = {1, 3, 9, 13, 25, 28, 42, 43, 57, 62}
+# 1, 25 = image/jpeg, 3, 28 = video/mp4, 13, 62 = video/mp4 (GIF),
+# 42, 43 = view-once image/video, 57 = image/jpeg
+# Documents (9) are not listed: their text_data holds the document title (file name),
+# and their caption is in message_media.media_caption (see get_media_caption_selection)
+MEDIA_WITH_CAPTION = {1, 3, 13, 25, 28, 42, 43, 57, 62}
 
 
 class Crypt(IntEnum):
@@ -842,6 +844,27 @@ def get_transcription_selection(db: sqlite3.Connection) -> str:
         return "message_media.raw_transcription_text AS transcription_text"
     else:
         return "NULL AS transcription_text"
+
+
+def get_media_caption_selection(db: sqlite3.Connection) -> str:
+    """
+    Returns the SQL selection statement for the media caption based on the database schema.
+
+    On the new schema, documents keep their caption in message_media.media_caption.
+
+    Args:
+        db (sqlite3.Connection): The SQLite database connection.
+    Returns:
+        str: The SQL selection statement for the media caption.
+    """
+    cursor = db.cursor()
+    cursor.execute("PRAGMA table_info(message_media)")
+    columns = [row[1] for row in cursor.fetchall()]
+
+    if "media_caption" in columns:
+        return "message_media.media_caption AS media_caption"
+    else:
+        return "NULL AS media_caption"
 
 
 def setup_template(template: str | None, no_avatar: bool, experimental: bool = False) -> jinja2.Template:

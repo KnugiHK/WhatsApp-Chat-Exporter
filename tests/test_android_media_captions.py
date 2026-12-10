@@ -1,10 +1,11 @@
+import sqlite3
 from mimetypes import MimeTypes
 
 import pytest
 
-from Whatsapp_Chat_Exporter.android_handler import _process_single_media
-from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message
-from Whatsapp_Chat_Exporter.utility import Device
+from Whatsapp_Chat_Exporter.android_handler import _process_single_media, _process_single_message
+from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
+from Whatsapp_Chat_Exporter.utility import Device, JidType, get_media_caption_selection
 
 CHAT = "15550001111@s.whatsapp.net"
 
@@ -49,9 +50,9 @@ def test_multiline_text_keeps_its_newlines(media_folder):
     assert message.caption == "line one\nline two"
 
 
-def test_document_text_kept_when_file_is_missing(media_folder):
-    message = _process(media_folder, _message(DOCUMENT, "Quarterly report"), "Media/missing.pdf", "application/pdf")
-    assert message.caption == "Quarterly report"
+def test_text_kept_when_file_is_missing(media_folder):
+    message = _process(media_folder, _message(VIDEO, "A video caption"), "Media/missing.mp4", "video/mp4")
+    assert message.caption == "A video caption"
     assert message.data == "The media is missing"
 
 
@@ -76,3 +77,61 @@ def test_meta_message_gets_no_caption(media_folder):
 def test_media_without_text_gets_no_caption(media_folder):
     message = _process(media_folder, _message(VIDEO, None), "Media/video.mp4", "video/mp4")
     assert message.caption is None
+
+
+# Documents on the new schema: message.text_data holds the document title (file name),
+# and the caption is stored in message_media.media_caption.
+
+def _row(message_type, text_data, media_caption=None):
+    return {"_id": 1, "key_remote_jid": CHAT, "chat_subject": None, "sender_jid_row_id": 0,
+            "key_from_me": 0, "timestamp": 1700000000000, "key_id": "ABC", "media_wa_type": message_type,
+            "received_timestamp": 1700000000000, "read_timestamp": 1700000000000,
+            "data": text_data, "jid_type": JidType.PM, "quoted": None, "quoted_data": None,
+            "media_caption": media_caption, "transcription_text": None, "status": 0,
+            "edit_version": None, "latitude": None, "longitude": None}
+
+
+def _single(content):
+    data = ChatCollection()
+    data.set_system("lid_map", {})
+    _process_single_message(data, content, True, Timing(0))
+    return data, data.get_chat(CHAT).get_message(1)
+
+
+def test_document_caption_comes_from_media_caption(media_folder):
+    data, message = _single(_row(DOCUMENT, "Quarterly report.pdf", media_caption="Please sign page 2"))
+    assert message.caption == "Please sign page 2"
+    content = {"key_remote_jid": CHAT, "message_row_id": 1, "file_path": "Media/missing.pdf",
+               "mime_type": "application/pdf", "thumbnail": None, "file_hash": None}
+    _process_single_media(data, content, str(media_folder), MimeTypes(), False)
+    assert message.caption == "Please sign page 2"
+
+
+def test_document_title_is_not_a_caption(media_folder, caplog):
+    data, message = _single(_row(DOCUMENT, "Quarterly report.pdf"))
+    assert message.caption is None
+    content = {"key_remote_jid": CHAT, "message_row_id": 1, "file_path": "Media/missing.pdf",
+               "mime_type": "application/pdf", "thumbnail": None, "file_hash": None}
+    _process_single_media(data, content, str(media_folder), MimeTypes(), False)
+    assert message.caption is None
+    assert "fallback" not in caplog.text
+
+
+def test_video_caption_still_from_text_data():
+    _, message = _single(_row(VIDEO, "A video caption"))
+    assert message.caption == "A video caption"
+
+
+def test_deleted_message_shows_no_media_caption():
+    _, message = _single(_row(DELETED, None, media_caption="Removed caption"))
+    assert message.caption is None
+
+
+@pytest.mark.parametrize("columns, expected", [
+    ("message_row_id INTEGER, media_caption TEXT", "message_media.media_caption AS media_caption"),
+    ("message_row_id INTEGER", "NULL AS media_caption"),
+])
+def test_media_caption_selection(columns, expected):
+    db = sqlite3.connect(":memory:")
+    db.execute(f"CREATE TABLE message_media ({columns})")
+    assert get_media_caption_selection(db) == expected
