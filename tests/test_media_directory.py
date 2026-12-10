@@ -260,3 +260,26 @@ def test_separated_media_copies_only_referenced_subdirs(tmp_path: Path):
     assert (out_dir / "WhatsApp" / "vCards" / "a.vcf").is_file()
     assert not (out_dir / "WhatsApp" / "Media" / "WhatsApp Images" / "raw.jpg").exists()
 
+
+
+def test_handle_media_directory_separated_media_already_in_output(tmp_path, monkeypatch):
+    """-m WhatsApp -o . : the media directory is the output's, nothing is copied onto itself."""
+    media = tmp_path / "WhatsApp"
+    (media / "separated" / "Alice").mkdir(parents=True)
+    (media / "separated" / "Alice" / "img.jpg").write_text("media")
+    (media / "vCards").mkdir()
+    (media / "vCards" / "Alice.vcf").write_text("vcard")
+
+    monkeypatch.chdir(tmp_path)
+    args = SimpleNamespace(
+        media="WhatsApp",
+        output=".",
+        move_media=False,
+        separate_media=True,
+        ios=False,
+    )
+
+    handle_media_directory(args)
+
+    assert (media / "separated" / "Alice" / "img.jpg").read_text() == "media"
+    assert (media / "vCards" / "Alice.vcf").read_text() == "vcard"

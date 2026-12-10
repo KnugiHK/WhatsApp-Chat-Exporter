@@ -642,6 +642,14 @@ def process_calls(args, db, data: ChatCollection, filter_chat, timing) -> None:
             ios_handler.calls(cdb, data, timing, filter_chat)
 
 
+def _same_directory(a, b) -> bool:
+    """True if a and b are the same existing directory."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def handle_media_directory(args) -> None:
     """Handle media directory copying or moving."""
     if os.path.isdir(args.media):
@@ -665,6 +673,12 @@ def handle_media_directory(args) -> None:
                 except PermissionError:
                     logging.warning("Cannot remove original WhatsApp directory. "
                                     "Perhaps the directory is opened?")
+        elif getattr(args, "separate_media", False) and _same_directory(args.media, media_path):
+            # The media directory is already the one in the output directory (for example
+            # -m WhatsApp -o .): the generated folders are in place, copying them onto
+            # themselves would fail with "are the same file".
+            logging.info(
+                "Media directory is already in the output directory. Skipping...")
         elif getattr(args, "separate_media", False):
             # Use getattr for partial test namespaces. In separated mode, only
             # copy the referenced generated folders (overwriting stale ones)
