@@ -1464,7 +1464,7 @@ def create_txt(data, output):
         else:
             contact = jik.replace('+', '')
 
-        file_name = _get_unique_txt_name(contact, jik, used_names)
+        file_name = _get_unique_txt_name(_safe_txt_name(contact, jik), jik, used_names)
         output_file = os.path.join(output, f"{file_name}.txt")
 
         with open(output_file, "w", encoding="utf8") as f:
@@ -1476,6 +1476,25 @@ def create_txt(data, output):
                 # Format the message
                 formatted_message = _format_message_for_txt(message, contact)
                 f.write(f"{formatted_message}\n")
+
+
+_TXT_FORBIDDEN = set('\\/:*?"<>|')
+_TXT_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+
+
+def _safe_txt_name(name, jik):
+    """Return a file name that every common file system accepts, keeping the chat name readable.
+
+    Characters Windows does not allow in file names (\\ / : * ? " < > | and control characters) are
+    removed, as are the spaces and dots at the end, which Windows drops silently. A device name such
+    as CON gets an underscore, and an empty result falls back to the chat's JID.
+    """
+    name = ''.join(c for c in name if c not in _TXT_FORBIDDEN and ord(c) >= 32).strip().rstrip(' .')
+    if not name:
+        name = ''.join(c for c in jik if c not in _TXT_FORBIDDEN and ord(c) >= 32).strip().rstrip(' .')
+    if name.split('.')[0].strip().upper() in _TXT_RESERVED:
+        name = f"{name}_"
+    return name
 
 
 def _get_unique_txt_name(contact, jik, used_names):
