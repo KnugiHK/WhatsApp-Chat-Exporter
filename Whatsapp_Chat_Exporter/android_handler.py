@@ -415,7 +415,9 @@ def _process_single_message(data, content, table_message, timezone_offset):
         message.caption = content["media_caption"]
     elif table_message:
         # New schema
-        if content["media_wa_type"] == 1 and content["data"] is not None:
+        # 1, 25 = image/jpeg, 3, 28 = video/mp4, 9 = application/pdf, xlsx, docx,
+        # 13, 62 = video/mp4 (GIF), 42, 43 = view-once image/video, 57 = image/jpeg,
+        if content["media_wa_type"] in {1, 3, 9, 13, 25, 28, 42, 43, 57, 62} and content["data"] is not None:
             message.caption = content["data"]
         elif content["media_wa_type"] == 2 and content["transcription_text"] is not None:
             message.caption = f'"{content["transcription_text"]}"'
