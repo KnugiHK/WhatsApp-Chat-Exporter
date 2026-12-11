@@ -2,6 +2,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+from markupsafe import Markup
 
 from Whatsapp_Chat_Exporter import android_handler
 from Whatsapp_Chat_Exporter.utility import ROW_SIZE
@@ -45,6 +46,17 @@ class _PagedChat(_Chat):
 
     def get_last_message(self):
         return self.messages[-1]
+
+
+class _EmptyRenderableChat(_Chat):
+    my_avatar = None
+    their_avatar = None
+    their_avatar_thumb = None
+    status = False
+    media_base = ""
+
+    def values(self):
+        return []
 
 
 class SimpleMessage:
@@ -160,3 +172,28 @@ def test_tailwind_checksum_mismatch_prevents_html_generation(tmp_path, monkeypat
             android_handler.create_html(chats, str(output), offline_static="assets")
 
     assert not list(output.glob("*.html"))
+
+
+def test_embed_css_inlines_tailwind_script(tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    output.mkdir()
+    contact = "123-1@g.us"
+    chats = _Chats({contact: _EmptyRenderableChat("Inline CSS")})
+    tailwind_script = Markup("<script>window.tailwindReady = true;</script>")
+    monkeypatch.setattr(android_handler, "get_status_location", lambda *args: "")
+    monkeypatch.setattr(
+        android_handler,
+        "get_tailwind_location",
+        lambda *args: tailwind_script,
+    )
+
+    android_handler.create_html(
+        chats,
+        str(output),
+        headline="Chat history with ??",
+        embed_css=True,
+    )
+
+    html = (output / "Inline-CSS.html").read_text(encoding="utf-8")
+    assert str(tailwind_script) in html
+    assert '<script src="' not in html

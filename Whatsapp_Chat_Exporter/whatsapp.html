@@ -3,7 +3,11 @@
     <head>
         <title>Whatsapp - {{ name }}</title> 
         <meta charset="UTF-8">
+        {% if embed_css %}
+        {{ tailwindcss }}
+        {% else %}
         <script src="{{ tailwindcss }}"></script>
+        {% endif %}
         <style type="text/tailwindcss">
             @theme {
                 --color-whatsapp-light: #e7ffdb;

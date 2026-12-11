@@ -8,6 +8,7 @@ import string
 import subprocess
 import sys
 import time
+from markupsafe import Markup
 from unittest.mock import patch, mock_open, MagicMock
 from Whatsapp_Chat_Exporter import utility
 from Whatsapp_Chat_Exporter.utility import *
@@ -299,6 +300,27 @@ class TestGetTailwindLocation:
     def test_offline_static_not_set(self):
         result = get_tailwind_location("output_folder", "")
         assert result == "https://cdn.tailwindcss.com"
+
+    @patch('urllib.request.urlopen')
+    def test_embed_css_returns_verified_content_without_creating_a_file(
+        self, mock_urlopen, monkeypatch
+    ):
+        content = b"window.tailwindReady = true;"
+        mock_response = MagicMock()
+        mock_response.read.return_value = content
+        mock_urlopen.return_value.__enter__.return_value = mock_response
+        checksum = "sha512-" + base64.b64encode(
+            hashlib.sha512(content).digest()
+        ).decode("ascii")
+        monkeypatch.setattr(utility, "_TAILWIND_SHA512", checksum)
+
+        result = get_tailwind_location(
+            "output_folder", "offline_static", embed_css=True
+        )
+
+        assert isinstance(result, Markup)
+        assert result == f"<script>{content.decode('utf-8')}</script>"
+        mock_urlopen.assert_called_once_with(utility._TAILWIND_URL)
 
     @patch('os.path.isdir')
     @patch('os.path.isfile')

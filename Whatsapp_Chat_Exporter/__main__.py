@@ -177,6 +177,10 @@ def setup_argument_parser() -> ArgumentParser:
         help="Relative path to offline static files"
     )
     html_group.add_argument(
+        "--embed-css", dest="embed_css", default=False, action='store_true',
+        help="Embed the Tailwind runtime directly in each HTML file"
+    )
+    html_group.add_argument(
         "--no-avatar", dest="no_avatar", default=False, action='store_true',
         help="Do not render avatar in HTML output"
     )
@@ -709,7 +713,8 @@ def create_output_files(args, data: ChatCollection) -> None:
             args.size,
             args.no_avatar,
             args.telegram_theme,
-            args.headline
+            args.headline,
+            args.embed_css
         )
 
     # Create text files if requested
@@ -805,7 +810,8 @@ def process_exported_chat(args, data: ChatCollection) -> None:
             args.size,
             args.no_avatar,
             args.telegram_theme,
-            args.headline
+            args.headline,
+            args.embed_css
         )
 
     # Copy files to output directory
@@ -898,7 +904,8 @@ def main():
             args.size,
             args.no_avatar,
             args.telegram_theme,
-            args.headline
+            args.headline,
+            args.embed_css
         )
     elif args.exported:
         # Process exported chat

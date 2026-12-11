@@ -209,6 +209,7 @@ def rendering(
     contact,
     w3css,
     tailwindcss,
+    embed_css,
     chat,
     headline,
     next=False,
@@ -234,6 +235,7 @@ def rendering(
                 their_avatar_thumb=their_avatar_thumb,
                 w3css=w3css,
                 tailwindcss=tailwindcss,
+                embed_css=embed_css,
                 next=next,
                 previous=previous,
                 status=chat.status,
@@ -782,11 +784,30 @@ def get_status_location(output_folder: str, offline_static: str | None) -> str:
     return w3css
 
 
-def get_tailwind_location(output_folder: str, offline_static: str | None) -> str:
-    """Gets the Tailwind CSS script location, either from the web or local storage."""
-    if not offline_static:
+def get_tailwind_location(
+    output_folder: str,
+    offline_static: str | None,
+    embed_css: bool = False,
+) -> str:
+    """Gets the Tailwind script URL, local path, or verified inline source."""
+    def verify_checksum(content: bytes) -> None:
+        checksum = (
+            "sha512-"
+            + base64.b64encode(hashlib.sha512(content).digest()).decode("ascii")
+        )
+        if not hmac.compare_digest(checksum, _TAILWIND_SHA512):
+            raise ValueError(f"Tailwind CSS checksum mismatch for {_TAILWIND_URL}")
+
+    if not embed_css and not offline_static:
         return "https://cdn.tailwindcss.com"
     import urllib.request
+
+    if embed_css:
+        with urllib.request.urlopen(_TAILWIND_URL) as resp:
+            content = resp.read()
+        verify_checksum(content)
+        return Markup(f"<script>{content.decode('utf-8')}</script>")
+
     static_folder = os.path.join(output_folder, offline_static)
     if not os.path.isdir(static_folder):
         os.mkdir(static_folder)
@@ -798,12 +819,7 @@ def get_tailwind_location(output_folder: str, offline_static: str | None) -> str
     else:
         with open(tailwind_path, "rb") as f:
             content = f.read()
-    checksum = (
-        "sha512-"
-        + base64.b64encode(hashlib.sha512(content).digest()).decode("ascii")
-    )
-    if not hmac.compare_digest(checksum, _TAILWIND_SHA512):
-        raise ValueError(f"Tailwind CSS checksum mismatch for {_TAILWIND_URL}")
+    verify_checksum(content)
     if downloaded:
         with open(tailwind_path, "wb") as f:
             f.write(content)

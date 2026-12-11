@@ -1309,7 +1309,8 @@ def create_html(
     maximum_size=None,
     no_avatar=False,
     experimental=False,
-    headline=None
+    headline=None,
+    embed_css=False,
 ):
     """Generate HTML chat files from data."""
     template = setup_template(template, no_avatar, experimental)
@@ -1321,7 +1322,7 @@ def create_html(
         os.mkdir(output_folder)
 
     w3css = get_status_location(output_folder, offline_static)
-    tailwindcss = get_tailwind_location(output_folder, offline_static)
+    tailwindcss = get_tailwind_location(output_folder, offline_static, embed_css)
     used_file_names = set()
 
     with tqdm(total=total_row_number, desc="Generating HTML", unit="file", leave=False) as pbar:
@@ -1345,6 +1346,7 @@ def create_html(
                     template,
                     w3css,
                     tailwindcss,
+                    embed_css,
                     maximum_size,
                     headline
                 )
@@ -1358,6 +1360,7 @@ def create_html(
                     template,
                     w3css,
                     tailwindcss,
+                    embed_css,
                     headline
                 )
 
@@ -1391,6 +1394,7 @@ def _generate_single_chat(
     template,
     w3css,
     tailwindcss,
+    embed_css,
     headline,
 ):
     """Generate a single HTML file for a chat."""
@@ -1403,6 +1407,7 @@ def _generate_single_chat(
         contact,
         w3css,
         tailwindcss,
+        embed_css,
         current_chat,
         headline,
         False
@@ -1418,6 +1423,7 @@ def _generate_paginated_chat(
     template,
     w3css,
     tailwindcss,
+    embed_css,
     maximum_size,
     headline,
 ):
@@ -1450,6 +1456,7 @@ def _generate_paginated_chat(
                 contact,
                 w3css,
                 tailwindcss,
+                embed_css,
                 current_chat,
                 headline,
                 next=f"{safe_file_name}-{current_page + 1}.html",
@@ -1474,6 +1481,7 @@ def _generate_paginated_chat(
                     contact,
                     w3css,
                     tailwindcss,
+                    embed_css,
                     current_chat,
                     headline,
                     False,
