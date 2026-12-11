@@ -717,7 +717,6 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         content_cursor = _get_media_cursor_new(
             c, filter_empty, filter_date, filter_chat)
 
-    content = content_cursor.fetchone()
     mime = MimeTypes()
 
     # Ensure thumbnails directory exists
