@@ -404,7 +404,7 @@
                                     {% elif msg.meta == true or msg.media == false and msg.data is none %}     
                                         <div class="flex justify-center mb-2">
                                             <div class="bg-[#FFF3C5] rounded-lg px-3 py-2 text-sm text-[#856404] flex items-center">
-                                                {{ msg.data or 'Not supported WhatsApp internal message' }}
+                                                {{ msg.data or 'Not supported WhatsApp internal message' }}{% if msg.mime == "media" and msg.file_name %}: {{ msg.file_name }}{% endif %}
                                             </div>
                                         </div>
                                         {% if msg.caption is not none %}
@@ -427,7 +427,7 @@
                                                     <source type="{{ msg.mime }}" data-src="{{ msg.data }}" />
                                                 </video>
                                             {% elif "/" in msg.mime %}
-                                                The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}">here</a>
+                                                The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}" class="text-[#027eb5] underline break-words" dir="auto">{{ msg.file_name or "here" }}</a>
                                             {% else %}
                                                 {% filter escape %}{{ msg.data }}{% endfilter %}
                                             {% endif %}
@@ -525,7 +525,7 @@
                                     {% elif msg.meta == true or msg.media == false and msg.data is none %}
                                         <div class="flex justify-center mb-2">
                                             <div class="bg-[#FFF3C5] rounded-lg px-3 py-2 text-sm text-[#856404] flex items-center">
-                                                {{ msg.data or 'Not supported WhatsApp internal message' }}
+                                                {{ msg.data or 'Not supported WhatsApp internal message' }}{% if msg.mime == "media" and msg.file_name %}: {{ msg.file_name }}{% endif %}
                                             </div>
                                         </div>
                                         {% if msg.caption is not none %}
@@ -548,7 +548,7 @@
                                                     <source type="{{ msg.mime }}" data-src="{{ msg.data }}" />
                                                 </video>
                                             {% elif "/" in msg.mime %}
-                                                The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}">here</a>
+                                                The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}" class="text-[#027eb5] underline break-words" dir="auto">{{ msg.file_name or "here" }}</a>
                                             {% else %}
                                                 {% filter escape %}{{ msg.data }}{% endfilter %}
                                             {% endif %}

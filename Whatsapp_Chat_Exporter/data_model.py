@@ -415,6 +415,9 @@ class Message:
         self.thumb = None  # Android specific
         # Android specific: MIME type recorded by WhatsApp, kept when the file is missing
         self.original_mime = None
+        # Android specific: name to show for a file that the page links to (a document's title,
+        # otherwise the file's own name)
+        self.file_name = None
         self.sticker = False
         self.reactions = {}
         self.poll = None
