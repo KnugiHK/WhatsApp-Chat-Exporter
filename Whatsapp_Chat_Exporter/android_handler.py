@@ -13,7 +13,7 @@ from contextlib import closing
 from base64 import b64decode, b64encode
 from datetime import datetime
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
-from Whatsapp_Chat_Exporter.utility import MAX_SIZE, ROW_SIZE, JidType, Device, get_jid_map_join
+from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_join
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
 from Whatsapp_Chat_Exporter.utility import (
     get_status_location,
@@ -101,7 +101,8 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                 filter_date,
                 filter_chat,
                 data.get_system("transcription_selection"),
-                data.get_system("jid_map_exists")
+                data.get_system("jid_map_exists"),
+                data.get_system("media_caption_selection")
             )
             table_message = True
         except Exception as e:
@@ -260,7 +261,8 @@ def _get_messages_cursor_new(
     filter_date,
     filter_chat,
     transcription_selection,
-    jid_map_exists
+    jid_map_exists,
+    media_caption_selection
 ):
     """Get cursor for new database schema."""
     empty_filter = get_cond_for_empty(
@@ -307,7 +309,8 @@ def _get_messages_cursor_new(
                                 WHEN receipt_user.played_timestamp > 0 THEN receipt_user.played_timestamp
                                 ELSE receipt_user.played_timestamp
                             END AS read_timestamp,
-                            {transcription_selection}
+                            {transcription_selection},
+                            {media_caption_selection}
                     FROM message
                         LEFT JOIN message_quoted
                             ON message_quoted.message_row_id = message._id
@@ -420,7 +423,10 @@ def _process_single_message(data, content, table_message, timezone_offset):
         message.caption = content["media_caption"]
     elif table_message:
         # New schema
-        if content["media_wa_type"] == 1 and content["data"] is not None:
+        if content["media_caption"] and content["media_wa_type"] != 15:
+            # A deleted message (15) shows no caption.
+            message.caption = content["media_caption"]
+        elif content["media_wa_type"] in MEDIA_WITH_CAPTION and content["data"] is not None:
             message.caption = content["data"]
         elif content["media_wa_type"] == 2 and content["transcription_text"] is not None:
             message.caption = f'"{content["transcription_text"]}"'
@@ -881,6 +887,21 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     file_path = f"{media_folder}/{content['file_path']}"
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"])
+    # Copy the text data to caption if it is missing. This is done for
+    # messages that have no caption, are not meta messages, and have
+    # text data in message.data (2 = Audio, 9 = Documents, whose text data is
+    # the document title, 20 = Stickers).
+    if (
+        message.caption is None
+        and not message.meta
+        and message.data
+        and message.message_type not in (2, 9, 20)
+    ):
+        message.caption = str(message.data).replace(" <br>", "\n")
+        logging.warning(
+            f"The caption hit the fallback for message {message.key_id} in chat {current_chat.name}. "
+            f"Please report the message type ({message.message_type}) to the developers."
+        )
     message.media = True
 
     if os.path.isfile(file_path):

@@ -16,7 +16,7 @@ from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt
 from Whatsapp_Chat_Exporter.utility import readable_to_bytes, safe_name, bytes_to_readable
 from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, check_update
 from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType
-from Whatsapp_Chat_Exporter.utility import get_transcription_selection, check_jid_map
+from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection, check_jid_map
 from argparse import ArgumentParser, SUPPRESS
 from datetime import datetime
 from getpass import getpass
@@ -603,6 +603,8 @@ def process_messages(args, data: ChatCollection) -> None:
             data.set_system("jid_map_exists", check_jid_map(db))
             data.set_system("transcription_selection",
                             get_transcription_selection(db))
+            data.set_system("media_caption_selection",
+                            get_media_caption_selection(db))
         else:
             message_handler = ios_handler
 
