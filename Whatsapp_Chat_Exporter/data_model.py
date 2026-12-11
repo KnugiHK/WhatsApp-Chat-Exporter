@@ -418,6 +418,9 @@ class Message:
         # Android specific: name to show for a file that the page links to (a document's title,
         # otherwise the file's own name)
         self.file_name = None
+        # Android specific: size in bytes and type (the extension, in capitals) of a file that is present
+        self.file_size = None
+        self.file_type = None
         self.sticker = False
         self.reactions = {}
         self.poll = None

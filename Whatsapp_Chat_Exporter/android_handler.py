@@ -959,6 +959,8 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             final_path = file_path
         message.data = final_path
         message.file_name = title or os.path.basename(final_path)
+        message.file_size = os.path.getsize(final_path)
+        message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
     else:
         message.file_name = title
         message.data = "The media is missing"

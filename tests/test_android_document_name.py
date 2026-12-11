@@ -73,10 +73,10 @@ def test_page_links_the_document_by_its_name(media_folder, tmp_path):
                        "Media/WhatsApp Documents/contract.pdf", "application/pdf", caption="Please sign")
     page = _render(tmp_path, chat)
     # shown as a link (Tailwind's base style takes the colour and underline from every link)
-    assert 'class="text-[#027eb5] underline break-words" dir="auto">Lease &lt;b&gt;2023&lt;/b&gt;</a>' in page
+    assert 'class="block text-[#027eb5] underline break-words font-medium" dir="auto">Lease &lt;b&gt;2023&lt;/b&gt;</a>' in page
     assert "contract.pdf\" class=" in page
     # the template's sentence stays; only the link text changes from "here" to the document's name
-    assert "The file cannot be displayed here, however it should be located at <a " in page
+    assert "The file cannot be displayed here, however it should be located at</span>" in page
     assert "Please sign" in page
 
 
@@ -93,4 +93,22 @@ def test_message_without_a_name_keeps_here(tmp_path):
     chat = ChatStore(Device.ANDROID)
     chat.add_message(1, message)
     page = _render(tmp_path, chat)
-    assert 'underline break-words" dir="auto">here</a>' in page
+    assert 'font-medium" dir="auto">here</a>' in page
+
+
+def test_document_shows_its_type_and_size(media_folder, tmp_path):
+    message, chat = _process(media_folder, DOCUMENT, "Signed lease contract 2023",
+                             "Media/WhatsApp Documents/contract.pdf", "application/pdf", caption="Please sign")
+    assert (message.file_size, message.file_type) == (4, "PDF")
+    page = _render(tmp_path, chat)
+    # an inset box inside the bubble, like WhatsApp: the sentence, the name, then type and size
+    assert 'class="bg-black/5 rounded-md p-2"' in page
+    assert ">PDF \u00b7 4 B</span>" in page
+    # the caption stays outside the box, as the message text
+    assert page.index("4 B</span>") < page.index("Please sign")
+
+
+def test_missing_document_has_no_size(media_folder):
+    message, _ = _process(media_folder, DOCUMENT, "Old invoice.pdf",
+                          "Media/WhatsApp Documents/gone.pdf", "application/pdf")
+    assert message.file_size is None and message.file_type is None
