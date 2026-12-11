@@ -1,4 +1,5 @@
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -143,3 +144,19 @@ def test_create_html_preserves_filename_when_there_is_no_collision(tmp_path, mon
     android_handler.create_html(chats, str(output))
 
     assert (output / "Distinct-Chat.html").exists()
+
+
+def test_tailwind_checksum_mismatch_prevents_html_generation(tmp_path, monkeypatch):
+    output = tmp_path / "out"
+    output.mkdir()
+    contact = "123-1@g.us"
+    chats = _Chats({contact: _Chat("Chat")})
+    monkeypatch.setattr(android_handler, "setup_template", lambda *args: None)
+    monkeypatch.setattr(android_handler, "get_status_location", lambda *args: "")
+
+    with patch("urllib.request.urlopen") as mock_urlopen:
+        mock_urlopen.return_value.__enter__.return_value.read.return_value = b"unexpected script"
+        with pytest.raises(ValueError, match="Tailwind CSS checksum mismatch"):
+            android_handler.create_html(chats, str(output), offline_static="assets")
+
+    assert not list(output.glob("*.html"))

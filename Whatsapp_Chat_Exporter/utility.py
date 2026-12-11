@@ -7,6 +7,9 @@ import unicodedata
 import re
 import math
 import shutil
+import base64
+import hashlib
+import hmac
 from markupsafe import Markup, escape
 from datetime import datetime, timedelta, date
 from enum import IntEnum
@@ -19,6 +22,8 @@ from enum import StrEnum, IntEnum
 MAX_SIZE = 4 * 1024 * 1024  # Default 4MB
 LARGE_HTML_SIZE = 25 * 1024 * 1024  # Browsers may not display files much larger than this in full
 ROW_SIZE = 0x3D0
+_TAILWIND_URL = "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
+_TAILWIND_SHA512 = "sha512-xCs21RNfgPY1W7cfdGRgRrPeXBUEYMc2sOngj6u7tWum4FtlCIRmFpDBUZ8pJUVeV3rSnPIHeqkhOawpfqM3Dg=="
 
 def convert_time_unit(time_second: int) -> str:
     """Converts a time duration in seconds to a human-readable string.
@@ -203,6 +208,7 @@ def rendering(
     msgs,
     contact,
     w3css,
+    tailwindcss,
     chat,
     headline,
     next=False,
@@ -227,6 +233,7 @@ def rendering(
                 their_avatar=chat.their_avatar,
                 their_avatar_thumb=their_avatar_thumb,
                 w3css=w3css,
+                tailwindcss=tailwindcss,
                 next=next,
                 previous=previous,
                 status=chat.status,
@@ -748,7 +755,7 @@ def determine_metadata(content: sqlite3.Row, init_msg: str | None) -> Markup | N
     return msg
 
 
-def get_status_location(output_folder: str, offline_static: str) -> str:
+def get_status_location(output_folder: str, offline_static: str | None) -> str:
     """
     Gets the location of the W3.CSS file, either from web or local storage.
 
@@ -773,6 +780,34 @@ def get_status_location(output_folder: str, offline_static: str) -> str:
                 f.write(resp.read())
     w3css = os.path.join(offline_static, "w3.css")
     return w3css
+
+
+def get_tailwind_location(output_folder: str, offline_static: str | None) -> str:
+    """Gets the Tailwind CSS script location, either from the web or local storage."""
+    if not offline_static:
+        return "https://cdn.tailwindcss.com"
+    import urllib.request
+    static_folder = os.path.join(output_folder, offline_static)
+    if not os.path.isdir(static_folder):
+        os.mkdir(static_folder)
+    tailwind_path = os.path.join(static_folder, "tailwindcss.js")
+    downloaded = not os.path.isfile(tailwind_path)
+    if downloaded:
+        with urllib.request.urlopen(_TAILWIND_URL) as resp:
+            content = resp.read()
+    else:
+        with open(tailwind_path, "rb") as f:
+            content = f.read()
+    checksum = (
+        "sha512-"
+        + base64.b64encode(hashlib.sha512(content).digest()).decode("ascii")
+    )
+    if not hmac.compare_digest(checksum, _TAILWIND_SHA512):
+        raise ValueError(f"Tailwind CSS checksum mismatch for {_TAILWIND_URL}")
+    if downloaded:
+        with open(tailwind_path, "wb") as f:
+            f.write(content)
+    return os.path.join(offline_static, "tailwindcss.js")
 
 
 def check_jid_map(db: sqlite3.Connection) -> bool:

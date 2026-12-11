@@ -3,24 +3,16 @@
     <head>
         <title>Whatsapp - {{ name }}</title> 
         <meta charset="UTF-8">
-        <script src="https://cdn.tailwindcss.com"></script>
-        <script>
-            tailwind.config = {
-                theme: {
-                    extend: {
-                        colors: {
-                            whatsapp: {
-                                light: '#e7ffdb',
-                                DEFAULT: '#25D366',
-                                dark: '#075E54',
-                                chat: '#efeae2',
-                                'chat-light': '#f0f2f5',
-                            }
-                        }
-                    }
-                }
+        <script src="{{ tailwindcss }}"></script>
+        <style type="text/tailwindcss">
+            @theme {
+                --color-whatsapp-light: #e7ffdb;
+                --color-whatsapp: #25D366;
+                --color-whatsapp-dark: #075E54;
+                --color-whatsapp-chat: #efeae2;
+                --color-whatsapp-chat-light: #f0f2f5;
             }
-        </script>
+        </style>
         <style>
         body, html {
             height: 100%;

@@ -15,7 +15,12 @@ from datetime import datetime
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import MAX_SIZE, ROW_SIZE, JidType, Device, get_jid_map_join
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
-from Whatsapp_Chat_Exporter.utility import get_status_location, convert_time_unit, get_jid_map_selection
+from Whatsapp_Chat_Exporter.utility import (
+    get_status_location,
+    get_tailwind_location,
+    convert_time_unit,
+    get_jid_map_selection,
+)
 from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
@@ -1300,7 +1305,7 @@ def create_html(
     output_folder,
     template=None,
     embedded=False,
-    offline_static=False,
+    offline_static: str | None = None,
     maximum_size=None,
     no_avatar=False,
     experimental=False,
@@ -1316,6 +1321,7 @@ def create_html(
         os.mkdir(output_folder)
 
     w3css = get_status_location(output_folder, offline_static)
+    tailwindcss = get_tailwind_location(output_folder, offline_static)
     used_file_names = set()
 
     with tqdm(total=total_row_number, desc="Generating HTML", unit="file", leave=False) as pbar:
@@ -1338,6 +1344,7 @@ def create_html(
                     output_folder,
                     template,
                     w3css,
+                    tailwindcss,
                     maximum_size,
                     headline
                 )
@@ -1350,6 +1357,7 @@ def create_html(
                     output_folder,
                     template,
                     w3css,
+                    tailwindcss,
                     headline
                 )
 
@@ -1374,7 +1382,17 @@ def _get_unique_html_name(file_name, used_names):
     return name
 
 
-def _generate_single_chat(current_chat, safe_file_name, name, contact, output_folder, template, w3css, headline):
+def _generate_single_chat(
+    current_chat,
+    safe_file_name,
+    name,
+    contact,
+    output_folder,
+    template,
+    w3css,
+    tailwindcss,
+    headline,
+):
     """Generate a single HTML file for a chat."""
     output_file_name = f"{output_folder}/{safe_file_name}.html"
     rendering(
@@ -1384,13 +1402,25 @@ def _generate_single_chat(current_chat, safe_file_name, name, contact, output_fo
         current_chat.values(),
         contact,
         w3css,
+        tailwindcss,
         current_chat,
         headline,
         False
     )
 
 
-def _generate_paginated_chat(current_chat, safe_file_name, name, contact, output_folder, template, w3css, maximum_size, headline):
+def _generate_paginated_chat(
+    current_chat,
+    safe_file_name,
+    name,
+    contact,
+    output_folder,
+    template,
+    w3css,
+    tailwindcss,
+    maximum_size,
+    headline,
+):
     """Generate multiple HTML files for a chat when pagination is required."""
     current_size = 0
     current_page = 1
@@ -1419,6 +1449,7 @@ def _generate_paginated_chat(current_chat, safe_file_name, name, contact, output
                 render_box,
                 contact,
                 w3css,
+                tailwindcss,
                 current_chat,
                 headline,
                 next=f"{safe_file_name}-{current_page + 1}.html",
@@ -1442,6 +1473,7 @@ def _generate_paginated_chat(current_chat, safe_file_name, name, contact, output
                     render_box,
                     contact,
                     w3css,
+                    tailwindcss,
                     current_chat,
                     headline,
                     False,
