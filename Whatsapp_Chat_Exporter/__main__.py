@@ -749,7 +749,7 @@ def export_single_json(args, data: dict) -> None:
     if not os.path.isabs(json_file):
         json_file = os.path.join(args.output, json_file)
 
-    with open(json_file, "w") as f:
+    with open(json_file, "w", encoding="utf-8") as f:
         json_data = json.dumps(
             data,
             ensure_ascii=not args.avoid_encoding_json,
@@ -785,7 +785,7 @@ def export_multiple_json(args, data: dict) -> None:
                     jik, data[jik], args.timezone_offset)
             else:
                 messages = {jik: data[jik]}
-            with open(f"{json_path}/{safe_name(contact)}.json", "w") as f:
+            with open(f"{json_path}/{safe_name(contact)}.json", "w", encoding="utf-8") as f:
                 file_content = json.dumps(
                     messages,
                     ensure_ascii=not args.avoid_encoding_json,
@@ -844,7 +844,7 @@ def setup_logging(level):
     if level == logging.DEBUG:
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log_handler_file = logging.FileHandler(
-            f"wtsexporter-debug-{timestamp}.log", mode="w")
+            f"wtsexporter-debug-{timestamp}.log", mode="w", encoding="utf-8")
         log_handler_file.terminator = ""
         log_handler_file.addFilter(ClearLineFilter())
         handlers.append(log_handler_file)

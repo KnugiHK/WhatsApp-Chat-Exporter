@@ -259,7 +259,7 @@ def import_from_json(json_file: str, data: ChatCollection):
         json_file: The path to the JSON file.
         data: The dictionary to store the imported chat data.
     """
-    with open(json_file) as f:
+    with open(json_file, encoding="utf-8") as f:
         temp_data = json.loads(f.read())
     total_row_number = len(tuple(temp_data.keys()))
     with tqdm(total=total_row_number, desc="Importing chats from JSON", unit="chat", leave=False) as pbar:
@@ -327,7 +327,7 @@ class IncrementalMerger:
         Returns:
             Loaded JSON data.
         """
-        with open(file_path) as file:
+        with open(file_path, encoding="utf-8") as file:
             return json.load(file)
 
     def _parse_chats_from_json(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -388,7 +388,7 @@ class IncrementalMerger:
             target_path: Path to target file.
             merged_data: Merged JSON data.
         """
-        with open(target_path, 'w') as merged_file:
+        with open(target_path, 'w', encoding="utf-8") as merged_file:
             json.dump(
                 merged_data,
                 merged_file,

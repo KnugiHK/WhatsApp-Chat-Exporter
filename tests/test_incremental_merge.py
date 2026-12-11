@@ -234,7 +234,7 @@ def test_incremental_merge_existing_file_with_changes(mock_filesystem):
     mock_write = MagicMock(side_effect=mock_file_write)
 
     with patch("builtins.open", mock_open()) as mock_file:
-        def mock_file_read(filename, mode="r"):
+        def mock_file_read(filename, mode="r", encoding=None):
             if mode == 'w':
                 file_mock = mock_open().return_value
                 file_mock.write.side_effect = mock_write
@@ -252,9 +252,9 @@ def test_incremental_merge_existing_file_with_changes(mock_filesystem):
         incremental_merge(source_dir, target_dir, media_dir, 2, True)
 
         # Verify file operations using os.path.join
-        mock_file.assert_any_call(source_file)
-        mock_file.assert_any_call(target_file)
-        mock_file.assert_any_call(target_file, "w")
+        mock_file.assert_any_call(source_file, encoding="utf-8")
+        mock_file.assert_any_call(target_file, encoding="utf-8")
+        mock_file.assert_any_call(target_file, "w", encoding="utf-8")
 
         # Rest of verification code...
         assert mock_write.called, "Write method was never called"
@@ -288,7 +288,7 @@ def test_incremental_merge_existing_file_no_changes(mock_filesystem):
     }
 
     with patch("builtins.open", mock_open()) as mock_file:
-        def mock_file_read(filename, mode="r"):
+        def mock_file_read(filename, mode="r", encoding=None):
             if mode == 'w':
                 file_mock = mock_open().return_value
                 return file_mock
@@ -334,7 +334,7 @@ def test_incremental_merge_media_copy(mock_filesystem):
     }
 
     with patch("builtins.open", mock_open()) as mock_file:
-        def mock_file_read(filename, mode="r"):
+        def mock_file_read(filename, mode="r", encoding=None):
             if mode == 'w':
                 file_mock = mock_open().return_value
                 return file_mock
