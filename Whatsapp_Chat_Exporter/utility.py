@@ -638,8 +638,6 @@ CRYPT14_OFFSETS = (
 
 # 1, 25 = image/jpeg, 3, 28 = video/mp4, 13, 62 = video/mp4 (GIF),
 # 42, 43 = view-once image/video, 57 = image/jpeg
-# Documents (9) are not listed: their text_data holds the document title (file name),
-# and their caption is in message_media.media_caption (see get_media_caption_selection)
 MEDIA_WITH_CAPTION = {1, 3, 13, 25, 28, 42, 43, 57, 62}
 
 

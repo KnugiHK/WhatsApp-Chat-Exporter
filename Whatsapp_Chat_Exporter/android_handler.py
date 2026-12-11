@@ -419,8 +419,7 @@ def _process_single_message(data, content, table_message, timezone_offset):
     elif table_message:
         # New schema
         if content["media_caption"] and content["media_wa_type"] != 15:
-            # Documents keep their caption in message_media.media_caption (their
-            # text_data is the document title). A deleted message (15) shows no caption.
+            # A deleted message (15) shows no caption.
             message.caption = content["media_caption"]
         elif content["media_wa_type"] in MEDIA_WITH_CAPTION and content["data"] is not None:
             message.caption = content["data"]
