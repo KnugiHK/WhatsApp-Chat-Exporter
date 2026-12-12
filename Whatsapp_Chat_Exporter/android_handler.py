@@ -21,7 +21,7 @@ from Whatsapp_Chat_Exporter.utility import (
     convert_time_unit,
     get_jid_map_selection,
 )
-from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files
+from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, sanitize_path_join
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -884,7 +884,7 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
     """Process a single media file."""
-    file_path = f"{media_folder}/{content['file_path']}"
+    file_path = sanitize_path_join(os.path.realpath(media_folder), content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"])
     # Copy the text data to caption if it is missing. This is done for
@@ -1526,7 +1526,7 @@ def create_txt(data, output):
             contact = jik.replace('+', '')
 
         file_name = _get_unique_txt_name(contact, jik, used_names)
-        output_file = os.path.join(output, f"{file_name}.txt")
+        output_file = sanitize_path_join(os.path.realpath(output), f"{file_name}.txt")
 
         with open(output_file, "w", encoding="utf8") as f:
             for message in chat.values():
