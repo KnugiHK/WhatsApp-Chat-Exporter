@@ -803,7 +803,7 @@ def get_tailwind_location(
             raise ValueError(f"Tailwind CSS checksum mismatch for {_TAILWIND_URL}")
 
     if not embed_css and not offline_static:
-        return "https://cdn.tailwindcss.com"
+        return _TAILWIND_URL
     import urllib.request
 
     if embed_css:
