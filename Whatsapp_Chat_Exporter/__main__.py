@@ -662,7 +662,7 @@ def handle_media_directory(args) -> None:
             # --move-media moves the complete folder, even in separated mode
             if os.path.isdir(media_path):
                 logging.info(
-                    f"WhatsApp directory already exists in output directory. Skipping...")
+                    "WhatsApp directory already exists in output directory. Skipping...")
             else:
                 try:
                     logging.info(f"Moving media directory...",
