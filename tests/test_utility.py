@@ -299,7 +299,7 @@ class TestGetTailwindLocation:
 
     def test_offline_static_not_set(self):
         result = get_tailwind_location("output_folder", "")
-        assert result == "https://cdn.tailwindcss.com"
+        assert result == "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
 
     @patch('urllib.request.urlopen')
     def test_embed_css_returns_verified_content_without_creating_a_file(
