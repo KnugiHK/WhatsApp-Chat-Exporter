@@ -18,6 +18,7 @@ from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
 from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
 from typing import Any
 from enum import StrEnum, IntEnum
+from pathlib import Path
 
 MAX_SIZE = 4 * 1024 * 1024  # Default 4MB
 LARGE_HTML_SIZE = 25 * 1024 * 1024  # Browsers may not display files much larger than this in full
@@ -632,6 +633,44 @@ def get_chat_condition(
 
     combined_conditions = "".join(conditions)
     return f"AND ({combined_conditions})"
+
+
+def sanitize_path_join(resolved_base: str, raw_path: str) -> str | None:
+    if not raw_path or "\x00" in raw_path:
+        return None
+
+    clean = os.path.splitdrive(raw_path)[1].replace("\\", "/").lstrip("/")
+    parts = [p for p in clean.split("/") if p not in ("", ".", "..")]
+
+    if parts and parts[0].startswith("~"):
+        parts[0] = parts[0].lstrip("~")
+        if not parts[0]:
+            parts.pop(0)
+
+    if not parts:
+        return None
+
+    # Strip Windows Alternate Data Streams (e.g., file.txt::$DATA -> file.txt)
+    parts[-1] = parts[-1].split(":")[0]
+    if not parts[-1]:
+        return None
+
+    safe_rel_path = os.path.join(*parts)
+
+    try:
+        destination = os.path.realpath(os.path.join(resolved_base, safe_rel_path))
+    except OSError:
+        return None
+
+    # Prevents returning resolved_base itself if a symlink inside points to the root
+    if destination == resolved_base:
+        return None
+
+    # Ensure the destination is within the resolved base directory
+    if os.path.commonpath([resolved_base, destination]) != resolved_base:
+        return None
+
+    return destination
 
 
 # Android Specific
