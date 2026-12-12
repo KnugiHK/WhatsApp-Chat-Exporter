@@ -112,13 +112,35 @@ def _project_url(metadata) -> str | None:
     return None
 
 
+def _is_distribution_license_file(entry) -> bool:
+    """Return True for a distribution's own license files.
+
+    Only files at the distribution root or under the ``*.dist-info/licenses``
+    directory are considered. Package source trees often contain nested
+    vendored licenses and templates whose names also start with "license";
+    pulling those in duplicates notices and can end the output with unrelated
+    source files.
+    """
+    if not entry.name.lower().startswith(LICENSE_FILE_PREFIXES):
+        return False
+
+    parts = entry.parts
+    if len(parts) == 1:
+        return True
+
+    return (
+        parts[0].lower().endswith(".dist-info")
+        and (len(parts) == 2 or parts[1].lower() == "licenses")
+    )
+
+
 def _license_texts(distribution) -> list[tuple[str, str]]:
     """Read the license files shipped with a distribution."""
     sections: list[tuple[str, str]] = []
     seen: set[str] = set()
 
     for entry in distribution.files or []:
-        if not entry.name.lower().startswith(LICENSE_FILE_PREFIXES):
+        if not _is_distribution_license_file(entry):
             continue
 
         try:

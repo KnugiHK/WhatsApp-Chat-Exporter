@@ -94,6 +94,12 @@ def test_nuitka_binary():
         assert "bplist-python" in licenses_result.stdout, (
             "Binary did not print the vendored bplist-python license."
         )
+        assert "LicenseReport.rst.j2" not in licenses_result.stdout, (
+            "Binary printed a nested Nuitka source template instead of a license notice."
+        )
+        assert "nuitka/build/inline_copy/" not in licenses_result.stdout, (
+            "Binary printed nested vendored Nuitka source licenses."
+        )
     except subprocess.CalledProcessError as e:
         print(f"Binary execution failed with error: {e.stderr}")
         raise
