@@ -903,6 +903,11 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             f"Please report the message type ({message.message_type}) to the developers."
         )
     message.media = True
+    # A document's text data is its title, the name WhatsApp shows for it: keep it as the
+    # file's name before message.data becomes the file's path.
+    title = None
+    if message.message_type == 9 and not message.meta and message.data:
+        title = str(message.data).replace(" <br>", " ").strip() or None
 
     if os.path.isfile(file_path):
         # Set mime type
@@ -953,7 +958,11 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         else:
             final_path = file_path
         message.data = final_path
+        message.file_name = title or os.path.basename(final_path)
+        message.file_size = os.path.getsize(final_path)
+        message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
     else:
+        message.file_name = title
         message.data = "The media is missing"
         message.mime = "media"
         message.meta = True

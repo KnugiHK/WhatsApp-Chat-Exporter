@@ -941,6 +941,7 @@ def setup_template(template: str | None, no_avatar: bool, experimental: bool = F
         no_avatar=no_avatar
     )
     template_env.filters['sanitize_except'] = sanitize_except
+    template_env.filters['bytes_to_readable'] = bytes_to_readable
     return template_env.get_template(template_file)
 
 

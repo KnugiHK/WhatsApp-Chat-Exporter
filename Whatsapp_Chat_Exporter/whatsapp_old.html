@@ -131,7 +131,7 @@
 							{% endif %}
 							{% if msg.meta == true or msg.media == false and msg.data is none %}
 								<div class="w3-panel w3-border-blue w3-pale-blue w3-rightbar w3-leftbar w3-threequarter w3-center">
-									<p>{{ msg.data or 'Not supported WhatsApp internal message' }}</p>
+									<p>{{ msg.data or 'Not supported WhatsApp internal message' }}{% if msg.mime == "media" and msg.file_name %}: {{ msg.file_name }}{% endif %}</p>
 								</div>
 								{% if msg.caption is not none %}
 								<div class="w3-container">
@@ -156,7 +156,7 @@
 									</video>
 									{% elif "/" in msg.mime %}
 										<div class="w3-panel w3-border-blue w3-pale-blue w3-rightbar w3-leftbar w3-threequarter w3-center">
-											<p>The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}">here</a></p>
+											<p>The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}" dir="auto">{{ msg.file_name or "here" }}</a></p>
 										</div>
 									{% else %}
 										{% filter escape %}{{ msg.data }}{% endfilter %}
@@ -217,7 +217,7 @@
 							{% endif %}
 							{% if msg.meta == true or msg.media == false and msg.data is none %}
 								<div class="w3-panel w3-border-blue w3-pale-blue w3-rightbar w3-leftbar w3-threequarter w3-center">
-									<p>{{ msg.data or 'Not supported WhatsApp internal message' }}</p>
+									<p>{{ msg.data or 'Not supported WhatsApp internal message' }}{% if msg.mime == "media" and msg.file_name %}: {{ msg.file_name }}{% endif %}</p>
 								</div>
 								{% if msg.caption is not none %}
 								<div class="w3-container">
@@ -242,7 +242,7 @@
 									</video>
 									{% elif "/" in msg.mime %}
 										<div class="w3-panel w3-border-blue w3-pale-blue w3-rightbar w3-leftbar w3-threequarter w3-center">
-											<p>The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}">here</a></p>
+											<p>The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}" dir="auto">{{ msg.file_name or "here" }}</a></p>
 										</div>
 									{% else %}
 										{% filter escape %}{{ msg.data }}{% endfilter %}
