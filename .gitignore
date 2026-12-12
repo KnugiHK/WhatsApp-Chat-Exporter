@@ -138,6 +138,7 @@ __main__
 
 # Dev time intermidiates & temp files
 result/
+THIRD-PARTY-NOTICES.txt
 output/
 WhatsApp/
 AppDomainGroup-group.net.whatsapp.WhatsApp.shared/

@@ -8,6 +8,7 @@ import json
 import string
 import glob
 import logging
+import sys
 import importlib.metadata
 from Whatsapp_Chat_Exporter import android_crypt, exported_handler, android_handler
 from Whatsapp_Chat_Exporter import ios_handler, ios_media_handler
@@ -45,6 +46,9 @@ WTSEXPORTER_BANNER = f"""=======================================================
 {f"Version: {__version__}".center(104)}
 ========================================================================================================"""
 
+
+# Third-party notices file bundled into Nuitka standalone binaries.
+LICENSES_FILENAME = "THIRD-PARTY-NOTICES.txt"
 
 # Media subdirectories to copy when --create-separated-media is enabled.
 # Unreferenced files in the original tree are ignored
@@ -313,6 +317,10 @@ def setup_argument_parser() -> ArgumentParser:
         help="Specify the maximum number of worker for bruteforce decryption."
     )
     misc_group.add_argument(
+        "--licenses", dest="licenses", default=False, action='store_true',
+        help="Print the bundled third-party license notices (Nuitka standalone binary only)"
+    )
+    misc_group.add_argument(
         "--no-banner", dest="no_banner", default=False, action='store_true',
         help="Do not show the banner"
     )
@@ -322,6 +330,33 @@ def setup_argument_parser() -> ArgumentParser:
     )
 
     return parser
+
+
+def is_nuitka_compiled() -> bool:
+    """Return whether the current code is running as a Nuitka-compiled binary."""
+    return "__compiled__" in globals()
+
+
+def print_licenses() -> int:
+    """Print the third-party license notices bundled with the Nuitka binary."""
+    module_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = (
+        os.path.join(module_dir, LICENSES_FILENAME),
+        os.path.join(os.path.dirname(module_dir), LICENSES_FILENAME),
+        os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), LICENSES_FILENAME),
+    )
+
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            with open(candidate, encoding="utf-8") as licenses_file:
+                sys.stdout.write(licenses_file.read())
+            return 0
+
+    logging.error(
+        f"{LICENSES_FILENAME} was not found in the standalone binary. "
+        "See https://wts.knugi.dev/docs?dest=osl for the license notices."
+    )
+    return 1
 
 
 def validate_args(parser: ArgumentParser, args) -> None:
@@ -861,6 +896,15 @@ def main():
     # Set up and parse arguments
     parser = setup_argument_parser()
     args = parser.parse_args()
+
+    # License notices are only embedded in the Nuitka-compiled standalone binary.
+    if args.licenses:
+        if not is_nuitka_compiled():
+            parser.error(
+                "--licenses is only available in the Nuitka-compiled standalone binary. "
+                "See https://wts.knugi.dev/docs?dest=osl for the license notices."
+            )
+        exit(print_licenses())
 
     # Print banner if not suppressed
     if not args.no_banner:

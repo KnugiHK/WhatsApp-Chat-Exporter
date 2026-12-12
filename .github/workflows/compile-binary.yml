@@ -47,9 +47,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install pycryptodome javaobj-py3 ordered-set zstandard nuitka==4.3.5
           pip install .
+      - name: Gather third-party licenses
+        run: python scripts/gather_licenses.py
       - name: Build binary with Nuitka
         run: |
-          python -m nuitka --onefile --include-data-file=./Whatsapp_Chat_Exporter/whatsapp.html=./Whatsapp_Chat_Exporter/whatsapp.html --assume-yes-for-downloads Whatsapp_Chat_Exporter --output-filename=${{ matrix.filename }}
+          python -m nuitka --onefile --include-data-file=./Whatsapp_Chat_Exporter/whatsapp.html=./Whatsapp_Chat_Exporter/whatsapp.html --include-data-files=THIRD-PARTY-NOTICES.txt=THIRD-PARTY-NOTICES.txt --assume-yes-for-downloads Whatsapp_Chat_Exporter --output-filename=${{ matrix.filename }}
       - name: Generate artifact attestation
         uses: actions/attest-build-provenance@v4
         with:

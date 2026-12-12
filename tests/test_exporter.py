@@ -88,6 +88,13 @@ def test_sanity_check(command_runner):
     assert result.returncode == 2
 
 
+def test_licenses_is_only_available_in_nuitka_binary(command_runner):
+    """The license notices are only embedded in the standalone binaries."""
+    result = command_runner(["wtsexporter", "--licenses"], False)
+    assert result.returncode == 2
+    assert "--licenses is only available" in result.stderr, f"STDERR was: {result.stderr}"
+
+
 def test_android(command_runner):
     ...
 

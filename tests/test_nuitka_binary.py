@@ -40,23 +40,36 @@ def test_nuitka_binary():
     """
     Tests the creation and execution of a Nuitka-compiled binary.
     """
-    
+
+    repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    gather_licenses_script = os.path.join(repo_root, "scripts", "gather_licenses.py")
+
+    subprocess.run(
+        [sys.executable, gather_licenses_script],
+        cwd=repo_root,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
     nuitka_command = [
         sys.executable, "-m", "nuitka", "--onefile", "--assume-yes-for-downloads",
         "--include-data-file=./Whatsapp_Chat_Exporter/whatsapp.html=./Whatsapp_Chat_Exporter/whatsapp.html",
+        "--include-data-files=THIRD-PARTY-NOTICES.txt=THIRD-PARTY-NOTICES.txt",
         "Whatsapp_Chat_Exporter",
         "--output-filename=wtsexporter.exe"  # use .exe on all platforms for compatibility
     ]
 
     compile_result = subprocess.run(
         nuitka_command,
+        cwd=repo_root,
         capture_output=True,
         text=True,
         check=True
     )
     print(f"Nuitka compilation output: {compile_result.stdout}")
 
-    binary_path = "./wtsexporter.exe"
+    binary_path = os.path.join(repo_root, "wtsexporter.exe")
     assert os.path.exists(binary_path), f"Binary {binary_path} was not created."
 
     try:
@@ -68,9 +81,23 @@ def test_nuitka_binary():
         )
         print(f"Binary execution output: {execute_result.stdout}")
         assert "usage:" in execute_result.stdout.lower(), "Binary did not produce expected help output."
+
+        licenses_result = subprocess.run(
+            [binary_path, "--licenses"],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        assert "THIRD-PARTY SOFTWARE NOTICES" in licenses_result.stdout, (
+            "Binary did not print the bundled third-party licenses."
+        )
+        assert "bplist-python" in licenses_result.stdout, (
+            "Binary did not print the vendored bplist-python license."
+        )
     except subprocess.CalledProcessError as e:
         print(f"Binary execution failed with error: {e.stderr}")
         raise
     finally:
-        if os.path.exists(binary_path):
-            os.remove(binary_path)
+        for artifact in (binary_path, os.path.join(repo_root, "THIRD-PARTY-NOTICES.txt")):
+            if os.path.exists(artifact):
+                os.remove(artifact)
