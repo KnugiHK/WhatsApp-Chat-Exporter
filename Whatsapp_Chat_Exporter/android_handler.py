@@ -1480,6 +1480,7 @@ def create_txt(data, output):
 
 _TXT_FORBIDDEN = set('\\/:*?"<>|')
 _TXT_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_CLEAN_TABLE = str.maketrans("", "", "".join(_TXT_FORBIDDEN) + "".join(map(chr, range(32))))
 
 
 def _safe_txt_name(name, jik):
@@ -1489,12 +1490,15 @@ def _safe_txt_name(name, jik):
     removed, as are the spaces and dots at the end, which Windows drops silently. A device name such
     as CON gets an underscore, and an empty result falls back to the chat's JID.
     """
-    name = ''.join(c for c in name if c not in _TXT_FORBIDDEN and ord(c) >= 32).strip().rstrip(' .')
-    if not name:
-        name = ''.join(c for c in jik if c not in _TXT_FORBIDDEN and ord(c) >= 32).strip().rstrip(' .')
-    if name.split('.')[0].strip().upper() in _TXT_RESERVED:
-        name = f"{name}_"
-    return name
+    clean = (
+        name.translate(_CLEAN_TABLE).strip().rstrip(" .")
+        or jik.translate(_CLEAN_TABLE).strip().rstrip(" .")
+    )
+
+    if clean.split(".")[0].strip().upper() in _TXT_RESERVED:
+        return f"{clean}_"
+
+    return clean
 
 
 def _get_unique_txt_name(contact, jik, used_names):
