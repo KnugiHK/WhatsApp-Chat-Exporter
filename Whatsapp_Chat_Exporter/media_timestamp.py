@@ -19,6 +19,15 @@ except ImportError:
     HAS_EXIF_SUPPORT = False
 
 
+def _safe_fromtimestamp(timestamp: float, timezone_offset: int) -> datetime:
+    """Datetime for a timestamp, falling back to the Unix epoch when the value
+    cannot be rendered (e.g. negative timestamps on Windows)."""
+    try:
+        return datetime.fromtimestamp(timestamp, TimeZone(timezone_offset))
+    except (OSError, OverflowError, ValueError):
+        return datetime.fromtimestamp(0, TimeZone(timezone_offset))
+
+
 def format_timestamp_for_filename(timestamp: float, timezone_offset: int = 0) -> str:
     """
     Format a Unix timestamp for use in filenames.
@@ -30,7 +39,7 @@ def format_timestamp_for_filename(timestamp: float, timezone_offset: int = 0) ->
     Returns:
         Formatted string: YYYY-MM-DD_HH-MM-SS
     """
-    dt = datetime.fromtimestamp(timestamp, TimeZone(timezone_offset))
+    dt = _safe_fromtimestamp(timestamp, timezone_offset)
     return dt.strftime("%Y-%m-%d_%H-%M-%S")
 
 
@@ -45,7 +54,7 @@ def format_timestamp_for_exif(timestamp: float, timezone_offset: int = 0) -> str
     Returns:
         Formatted string: YYYY:MM:DD HH:MM:SS (EXIF format)
     """
-    dt = datetime.fromtimestamp(timestamp, TimeZone(timezone_offset))
+    dt = _safe_fromtimestamp(timestamp, timezone_offset)
     return dt.strftime("%Y:%m:%d %H:%M:%S")
 
 
@@ -172,12 +181,13 @@ def process_media_with_timestamp(
     Returns:
         Final destination path (may differ from dest_path if renamed)
     """
-    # If no timestamp available, just copy
-    if timestamp is None:
+    # If no valid timestamp available, just copy
+    if timestamp is None or timestamp <= 0:
+        logger.warning(
+            f"No usable timestamp available for {source_path}, skipping timestamp operations")
         if source_path != dest_path:
-            logger.warning(f"No timestamp available for {source_path}, skipping timestamp operations")
             shutil.copy2(source_path, dest_path)
-            return dest_path
+        return dest_path
 
     # Determine final path
     final_path = dest_path

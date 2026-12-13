@@ -1580,7 +1580,10 @@ def _get_unique_txt_name(contact, jik, used_names):
 
 def _format_message_for_txt(message, contact):
     """Format a message for text output."""
-    date = datetime.fromtimestamp(message.timestamp).date()
+    try:
+        date = datetime.fromtimestamp(message.timestamp).date()
+    except (OSError, OverflowError, ValueError):
+        date = None
 
     # Determine the sender name
     if message.from_me:
@@ -1588,7 +1591,8 @@ def _format_message_for_txt(message, contact):
     else:
         name = message.sender if message.sender else contact
 
-    prefix = f"[{date} {message.time}] {name}: "
+    date_prefix = f"{date} " if date is not None else ""
+    prefix = f"[{date_prefix}{message.time}] {name}: "
     prefix_length = len(prefix)
 
     # Handle different message types

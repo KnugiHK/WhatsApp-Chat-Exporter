@@ -120,6 +120,14 @@ def readable_to_bytes(size_str: str) -> int:
     return int(float(number) * SIZE_UNITS[unit])
 
 
+def _date_from_timestamp(timestamp: int | float) -> date | None:
+    """System-local date for a timestamp, or None when the platform cannot render it."""
+    try:
+        return datetime.fromtimestamp(timestamp).date()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
 def determine_day(last: int, current: int) -> date | None:
     """Determines if the day has changed between two timestamps. Exposed to Jinja's environment.
 
@@ -128,14 +136,18 @@ def determine_day(last: int, current: int) -> date | None:
         current: The timestamp of the current message.
 
     Returns:
-        The date of the current message if it's a different day than the last message, otherwise None.
+        The date of the current message if it's a different day than the last message,
+        otherwise None. Also None when either timestamp cannot be rendered as a date,
+        in which case no separator is shown.
+    
+    Notes:
+        TODO: The current behavior fix the crash but may not be canonical to WhatsApp.
     """
-    _last = datetime.fromtimestamp(last).date()
-    _current = datetime.fromtimestamp(current).date()
-    if _last == _current:
+    _last = _date_from_timestamp(last)
+    _current = _date_from_timestamp(current)
+    if _last is None or _current is None or _last == _current:
         return None
-    else:
-        return _current
+    return _current
 
 
 def check_update(include_beta: bool = False) -> int:

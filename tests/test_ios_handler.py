@@ -57,6 +57,34 @@ def test_message_accepts_received_timestamp_from_placeholder_sent_date():
     assert message.received_timestamp is None
 
 
+@pytest.mark.parametrize("message_date, expected", [
+    (None, 0),
+    # #19's real value: APPLE_TIME + ZMESSAGEDATE is still about -2064145.
+    (-980367545.6843619, 0),
+    (-ios_handler.APPLE_TIME, 0),
+    (-ios_handler.APPLE_TIME - 60, 0),
+    # 0 is the Apple epoch itself, a valid date, and stays untouched.
+    (0, ios_handler.APPLE_TIME),
+    (784111000.5, ios_handler.APPLE_TIME + 784111000.5),
+])
+def test_message_timestamp_clamps_placeholder_dates(message_date, expected):
+    assert ios_handler._message_timestamp(message_date) == expected
+
+
+def test_message_renders_a_placeholder_date_without_crashing():
+    # A clamped placeholder row stays in the export and renders as the Unix epoch.
+    message = Message(
+        from_me=0,
+        timestamp=ios_handler._message_timestamp(-980367545.6843619),
+        time=ios_handler._message_timestamp(-980367545.6843619),
+        key_id="ABC",
+        timezone_offset=Timing(0),
+        message_type=0,
+    )
+    assert message.timestamp == 0
+    assert message.time == "00:00"
+
+
 def make_contacts_db(rows, with_lid=True):
     """Build an in-memory ZWAADDRESSBOOKCONTACT table.
 

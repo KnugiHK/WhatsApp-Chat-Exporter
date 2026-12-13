@@ -285,7 +285,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                 current_chat = data.get_chat(contact_id)
 
             # Create message object
-            ts = APPLE_TIME + content["ZMESSAGEDATE"]
+            ts = _message_timestamp(content["ZMESSAGEDATE"])
             message = Message(
                 from_me=content["ZISFROMME"],
                 timestamp=ts,
@@ -310,6 +310,19 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} messages in {convert_time_unit(total_time)}")
+
+
+def _message_timestamp(message_date):
+    """Convert ZMESSAGEDATE (seconds since the Apple epoch) to a Unix timestamp.
+
+    Rows with a placeholder date before the Unix epoch are clamped to 0:
+    unlike _received_timestamp the timestamp is required, so the row stays
+    in the export and renders as 1970-01-01 00:00.
+    """
+    if message_date is None:
+        return 0
+    timestamp = APPLE_TIME + message_date
+    return timestamp if timestamp > 0 else 0
 
 
 def _received_timestamp(sent_date):
