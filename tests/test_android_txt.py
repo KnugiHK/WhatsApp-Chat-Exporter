@@ -83,12 +83,12 @@ class TestCreateTxt:
         data = ChatCollection()
         data.add_chat("111@s.whatsapp.net", make_chat("* Team: A/B? *", "first"))
         data.add_chat("222@s.whatsapp.net", make_chat('Say "hi" <now> | later.', "second"))
-        data.add_chat("333@s.whatsapp.net", make_chat("Line\nbreak", "third"))
+        data.add_chat("333@s.whatsapp.net", make_chat("Line\nbreak\\slash", "third"))
 
         create_txt(data, str(tmp_path))
 
         files = read_txt_files(tmp_path)
-        assert sorted(files) == ["Linebreak.txt", "Say hi now  later.txt", "Team AB.txt"]
+        assert sorted(files) == ["Linebreakslash.txt", "Say hi now  later.txt", "Team AB.txt"]
         for name in files:
             assert not set(name) & set('\\/:*?"<>|')
 
@@ -96,10 +96,17 @@ class TestCreateTxt:
         """Verify that device names get a suffix and a name left empty falls back to the JID."""
         data = ChatCollection()
         data.add_chat("111@s.whatsapp.net", make_chat("CON", "first"))
-        data.add_chat("222@s.whatsapp.net", make_chat("***", "second"))
+        data.add_chat("222@s.whatsapp.net", make_chat("nul.backup", "second"))
+        data.add_chat("333@s.whatsapp.net", make_chat("***", "third"))
+        data.add_chat("444@s.whatsapp.net", make_chat(" . . ", "fourth"))
 
         create_txt(data, str(tmp_path))
 
         files = read_txt_files(tmp_path)
-        assert sorted(files) == ["222@s.whatsapp.net.txt", "CON_.txt"]
-        assert "second" in files["222@s.whatsapp.net.txt"]
+        assert sorted(files) == [
+            "333@s.whatsapp.net.txt",
+            "444@s.whatsapp.net.txt",
+            "CON_.txt",
+            "nul.backup_.txt",
+        ]
+        assert "third" in files["333@s.whatsapp.net.txt"]
