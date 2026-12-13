@@ -11,7 +11,6 @@ from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from contextlib import closing
 from base64 import b64decode, b64encode
-from datetime import datetime
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_join
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
@@ -21,7 +20,7 @@ from Whatsapp_Chat_Exporter.utility import (
     convert_time_unit,
     get_jid_map_selection,
 )
-from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files
+from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -1580,10 +1579,7 @@ def _get_unique_txt_name(contact, jik, used_names):
 
 def _format_message_for_txt(message, contact):
     """Format a message for text output."""
-    try:
-        date = datetime.fromtimestamp(message.timestamp).date()
-    except (OSError, OverflowError, ValueError):
-        date = None
+    date = _date_from_timestamp(message.timestamp)
 
     # Determine the sender name
     if message.from_me:

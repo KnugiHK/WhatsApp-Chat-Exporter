@@ -121,7 +121,12 @@ def readable_to_bytes(size_str: str) -> int:
 
 
 def _date_from_timestamp(timestamp: int | float) -> date | None:
-    """System-local date for a timestamp, or None when the platform cannot render it."""
+    """System-local date for a timestamp, or None when the platform cannot render it.
+
+    TODO Note: once the tree is no longer frozen, prefer re-expressing this and the
+    media_timestamp epoch fallback on top of one shared safe_fromtimestamp
+    primitive instead of separate per-module guards.
+    """
     try:
         return datetime.fromtimestamp(timestamp).date()
     except (OSError, OverflowError, ValueError):

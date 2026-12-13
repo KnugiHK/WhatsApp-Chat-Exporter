@@ -87,7 +87,9 @@ class TestFormatMessageForTxt:
     def test_negative_timestamp_on_windows_keeps_the_line_without_a_date(self):
         message = make_message(1672534800)  # 2023-01-01 01:00 UTC
         # On Windows, datetime.fromtimestamp raises OSError 22 for negative values.
-        with patch("Whatsapp_Chat_Exporter.android_handler.datetime") as mock_datetime:
+        # _format_message_for_txt renders dates through utility._date_from_timestamp,
+        # so the platform behavior must be simulated in utility's namespace.
+        with patch("Whatsapp_Chat_Exporter.utility.datetime") as mock_datetime:
             mock_datetime.fromtimestamp.side_effect = OSError(22, "Invalid argument")
             assert _format_message_for_txt(message, "Contact") == "[01:00] You: hello"
 
