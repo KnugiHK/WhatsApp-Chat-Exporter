@@ -1,4 +1,7 @@
-from Whatsapp_Chat_Exporter.android_handler import create_txt
+from Whatsapp_Chat_Exporter.android_handler import (
+    _get_unique_txt_name,
+    create_txt,
+)
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
 from Whatsapp_Chat_Exporter.utility import Device
 
@@ -19,6 +22,20 @@ def make_chat(name, text):
 
 def read_txt_files(path):
     return {file.name: file.read_text(encoding="utf8") for file in path.iterdir()}
+
+
+def test_get_unique_txt_name_sanitizes_jid_and_avoids_collisions():
+    used_names = set()
+
+    assert _get_unique_txt_name("Chat", "111@s.whatsapp.net", used_names) == "Chat"
+    assert (
+        _get_unique_txt_name("chat", "222/abc:xyz@s.whatsapp.net", used_names)
+        == "chat-222abcxyz@s.whatsapp.net"
+    )
+    assert (
+        _get_unique_txt_name("CHAT", "222/abc:xyz@s.whatsapp.net", used_names)
+        == "CHAT-222abcxyz@s.whatsapp.net-2"
+    )
 
 
 class TestCreateTxt:
@@ -44,13 +61,13 @@ class TestCreateTxt:
 
         files = read_txt_files(tmp_path)
         assert sorted(files) == [
-            "Alice (222@s.whatsapp.net).txt",
+            "Alice-222@s.whatsapp.net.txt",
             "Alice.txt",
-            "alice (123-456@g.us).txt",
+            "alice-123-456@g.us.txt",
         ]
         assert "first" in files["Alice.txt"]
-        assert "second" in files["Alice (222@s.whatsapp.net).txt"]
-        assert "third" in files["alice (123-456@g.us).txt"]
+        assert "second" in files["Alice-222@s.whatsapp.net.txt"]
+        assert "third" in files["alice-123-456@g.us.txt"]
 
     def test_duplicate_names_keep_line_format(self, tmp_path):
         """Verify that the suffix only affects the file name."""
@@ -61,12 +78,12 @@ class TestCreateTxt:
         create_txt(data, str(tmp_path))
 
         files = read_txt_files(tmp_path)
-        assert files["Alice (222@s.whatsapp.net).txt"].endswith("00:00] You: second\n")
+        assert files["Alice-222@s.whatsapp.net.txt"].endswith("00:00] You: second\n")
 
     def test_suffixed_name_already_in_use(self, tmp_path):
         """Verify that a chat named like a suffixed file name does not cause an overwrite."""
         data = ChatCollection()
-        data.add_chat("111@s.whatsapp.net", make_chat("Alice (222@s.whatsapp.net)", "first"))
+        data.add_chat("111@s.whatsapp.net", make_chat("Alice-222@s.whatsapp.net", "first"))
         data.add_chat("333@s.whatsapp.net", make_chat("Alice", "second"))
         data.add_chat("222@s.whatsapp.net", make_chat("Alice", "third"))
 
@@ -74,6 +91,6 @@ class TestCreateTxt:
 
         files = read_txt_files(tmp_path)
         assert len(files) == 3
-        assert "first" in files["Alice (222@s.whatsapp.net).txt"]
+        assert "first" in files["Alice-222@s.whatsapp.net.txt"]
         assert "second" in files["Alice.txt"]
-        assert "third" in files["Alice (222@s.whatsapp.net) 2.txt"]
+        assert "third" in files["Alice-222@s.whatsapp.net-2.txt"]

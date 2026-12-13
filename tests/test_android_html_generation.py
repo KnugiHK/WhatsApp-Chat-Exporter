@@ -54,6 +54,14 @@ class SimpleMessage:
         self.media = False
 
 
+def test_get_unique_html_name_is_case_insensitive():
+    used_names = set()
+
+    assert android_handler._get_unique_html_name("Chat", used_names) == "Chat"
+    assert android_handler._get_unique_html_name("chat", used_names) == "chat_1"
+    assert android_handler._get_unique_html_name("CHAT", used_names) == "CHAT_2"
+
+
 @pytest.mark.parametrize(
     "chat_names",
     [
