@@ -718,7 +718,7 @@ def _get_unique_json_name(contact, jik, used_names):
     """
     name = safe_name(contact)
     if name.casefold() in used_names:
-        name = safe_name(f"{contact} {jik}")
+        name = safe_name(f"{contact}-{jik}")
 
     base_name = name
     counter = 2
