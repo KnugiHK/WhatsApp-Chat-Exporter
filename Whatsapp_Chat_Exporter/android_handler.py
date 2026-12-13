@@ -1566,12 +1566,12 @@ def _get_unique_txt_name(contact, jik, used_names):
     name = contact
     if name.casefold() in used_names:
         clean_jid = ''.join(char for char in jik if char not in r'\/:*?"<>|')
-        name = f"{contact} ({clean_jid})"
+        name = f"{contact}-{clean_jid}"
 
     base_name = name
     counter = 2
     while name.casefold() in used_names:
-        name = f"{base_name} {counter}"
+        name = f"{base_name}-{counter}"
         counter += 1
 
     used_names.add(name.casefold())
