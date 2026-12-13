@@ -188,8 +188,10 @@ def process_media_with_timestamp(
     if os.path.exists(final_path) and final_path != source_path:
         final_path = _handle_duplicate_filename(final_path)
 
-    # Copy file to destination
-    shutil.copy2(source_path, final_path)
+    # Copy file to destination (not when processing in place: the file is already there,
+    # and copying a file onto itself raises shutil.SameFileError)
+    if os.path.abspath(source_path) != os.path.abspath(final_path):
+        shutil.copy2(source_path, final_path)
 
     # Embed EXIF if requested
     if embed_exif:
