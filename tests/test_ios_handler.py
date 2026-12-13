@@ -85,6 +85,40 @@ def test_message_renders_a_placeholder_date_without_crashing():
     assert message.time == "00:00"
 
 
+def make_call_row(zdate, call_id="CALL1"):
+    return {
+        "ZCALLIDSTRING": call_id,
+        "ZGROUPCALLCREATORUSERJIDSTRING": "331@s.whatsapp.net",
+        "ZGROUPJIDSTRING": None,
+        "ZDATE": zdate,
+        "ZOUTCOME": 0,
+        "bytes_transferred": 1024,
+        "ZDURATION": 60,
+        "ZVIDEO": 0,
+        "ZMISSED": 0,
+        "ZINCOMING": 1,
+    }
+
+
+@pytest.mark.parametrize("zdate, expected", [
+    # A valid date keeps its fractional-second truncation from before the fix.
+    (633263721.5, ios_handler.APPLE_TIME + 633263721),
+    # #19-style placeholder: APPLE_TIME + ZDATE is still before the Unix epoch.
+    (-980367545.6843619, 0),
+    # A missing date previously raised TypeError on int(None).
+    (None, 0),
+])
+def test_call_records_clamp_placeholder_dates(zdate, expected):
+    chat = ChatStore(Device.ANDROID)
+    data = ChatCollection()
+    ios_handler.process_call_record(make_call_row(zdate), chat, data, Timing(0))
+    call = chat.get_message("CALL1")
+    assert call.timestamp == expected
+    if expected == 0:
+        assert call.time == "00:00"
+    assert "voice call" in call.data
+
+
 def make_contacts_db(rows, with_lid=True):
     """Build an in-memory ZWAADDRESSBOOKCONTACT table.
 

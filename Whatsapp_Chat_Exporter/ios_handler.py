@@ -774,7 +774,8 @@ def calls(db, data, timezone_offset, filter_chat):
 
 def process_call_record(content, chat, data, timezone_offset):
     """Process a single call record."""
-    ts = APPLE_TIME + int(content["ZDATE"])
+    zdate = content["ZDATE"]
+    ts = _message_timestamp(int(zdate) if zdate is not None else None)
     call = Message(
         from_me=content["ZINCOMING"] == 0,
         timestamp=ts,
