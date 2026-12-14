@@ -77,16 +77,6 @@ def test_message_with_several_vcards_links_all_of_them(tmp_path):
     android_handler._process_vcard_row(_row(1, "BEGIN:VCARD b", "Bob"), str(tmp_path), data)
 
     message = str(data.get_chat("123@s.whatsapp.net").get_message(1).data)
-    assert "Alice.vcf" in message and "Bob.vcf" in message
-
-
-def test_message_with_several_vcards_links_all_of_them(tmp_path):
-    data = _Data({"123@s.whatsapp.net": _Chat([1])})
-
-    android_handler._process_vcard_row(_row(1, "BEGIN:VCARD a", "Alice"), str(tmp_path), data)
-    android_handler._process_vcard_row(_row(1, "BEGIN:VCARD b", "Bob"), str(tmp_path), data)
-
-    message = str(data.get_chat("123@s.whatsapp.net").get_message(1).data)
     assert message.startswith("This media include the following vCard file(s):<br>")
     assert "Alice.vcf" in message and "Bob.vcf" in message
     assert message.count("<br>") == 2
