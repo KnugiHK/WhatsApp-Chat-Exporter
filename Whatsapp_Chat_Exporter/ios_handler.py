@@ -732,18 +732,17 @@ def process_vcard_item(content, path, data):
         file_path = _resolve_vcard_path(path, file_name, vcard_string)
         file_paths.append(file_path)
 
-    # Create vCard summary and update message
-    vcard_summary = (
-        Markup("This media include the following vCard file(s):<br>")
-        + Markup(" | ").join(
-            Markup(f'<a href="{escape(fp)}">{escape(name)}</a>')
-            for name, fp in zip(vcard_names, file_paths)
-        )
-    )
-
     message = data.get_chat(
         content["ZCONTACTJID"]).get_message(content["ZMESSAGE"])
-    message.data = vcard_summary
+    for name, file_path in zip(vcard_names, file_paths):
+        link = Markup(f'<a href="{escape(file_path)}">{escape(name)}</a>')
+        if message.mime == "text/x-vcard" and message.data:
+            message.data = message.data + Markup("<br>") + link
+        else:
+            message.data = (
+                Markup("This media include the following vCard file(s):<br>")
+                + link
+            )
     message.mime = "text/x-vcard"
     message.media = True
     message.meta = True
