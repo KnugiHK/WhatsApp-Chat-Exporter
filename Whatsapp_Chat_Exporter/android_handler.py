@@ -1014,6 +1014,10 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_m
 def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
     """Execute vCard query for modern WhatsApp database schema."""
 
+    c.execute("SELECT 1 FROM message WHERE chat_row_id != -1 LIMIT 1")
+    if c.fetchone() is None:
+        raise sqlite3.OperationalError("message table is empty")
+
     # Build the filter conditions
     chat_filter_include = get_chat_condition(
         filter_chat[0], True, ["key_remote_jid", "jid_group.raw_string"], "jid", "android")
