@@ -1025,11 +1025,12 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_m
 
     # Resolve LID chat JIDs to phone number JIDs the same way the message and
     # media queries do, so the rows match the keys used in the ChatCollection.
-    remote_jid_selection, _ = get_jid_map_selection(jid_map_exists)
+    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
     query = f"""SELECT message_row_id,
                 {remote_jid_selection} as key_remote_jid,
                 vcard,
-                message.text_data as media_name
+                message.text_data as media_name,
+                {group_sender_selection} as group_sender_jid
              FROM message_vcard
                 INNER JOIN message
                     ON message_vcard.message_row_id = message._id
