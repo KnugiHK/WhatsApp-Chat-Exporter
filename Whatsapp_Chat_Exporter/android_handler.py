@@ -971,7 +971,7 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
         f"Processed {total_row_number} vCards in {convert_time_unit(total_time)}")
 
 
-def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
+def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
     """Execute vCard query for modern WhatsApp database schema."""
 
     # Build the filter conditions
@@ -983,11 +983,12 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid", "android")
 
+    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
     query = f"""SELECT message_row_id,
-                    COALESCE(lid_global.raw_string, jid.raw_string) as key_remote_jid,
+                    {remote_jid_selection} as key_remote_jid,
                     vcard,
                     messages.media_name,
-                    COALESCE(lid_group.raw_string, jid_group.raw_string) as group_sender_jid
+                    {group_sender_selection} as group_sender_jid
                 FROM messages_vcards
                     INNER JOIN messages
                         ON messages_vcards.message_row_id = messages._id
@@ -995,16 +996,11 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
                         ON messages.key_remote_jid = jid.raw_string
                     LEFT JOIN chat
                         ON chat.jid_row_id = jid._id
+                    INNER JOIN jid jid_global
+                        ON jid_global._id = chat.jid_row_id
                     LEFT JOIN jid jid_group
                         ON jid_group._id = message.sender_jid_row_id
-                    LEFT JOIN jid_map as jid_map_global
-                        ON chat.jid_row_id = jid_map_global.lid_row_id
-                    LEFT JOIN jid lid_global
-                        ON jid_map_global.jid_row_id = lid_global._id
-                    LEFT JOIN jid_map as jid_map_group
-                        ON message.sender_jid_row_id = jid_map_group.lid_row_id
-                    LEFT JOIN jid lid_group
-                        ON jid_map_group.jid_row_id = lid_group._id
+                    {get_jid_map_join(jid_map_exists)}
              WHERE 1=1
                 {empty_filter}
                 {date_filter}
