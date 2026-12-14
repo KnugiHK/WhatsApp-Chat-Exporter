@@ -972,6 +972,29 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
         f"Processed {total_row_number} vCards in {convert_time_unit(total_time)}")
 
 
+def _determine_vcard_table(cursor, modern):
+    """Determine the vCard table name based on the schema version."""
+    cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('message_vcard', 'messages_vcards')"
+    )
+    existing = {row[0] for row in cursor.fetchall()}
+
+    if not existing:
+        raise ValueError("No vCard table found in the database.")
+    if len(existing) == 1:
+        return next(iter(existing))
+
+    preferred = "message_vcard" if modern else "messages_vcards"
+    fallback = "messages_vcards" if modern else "message_vcard"
+
+    cursor.execute(f"SELECT COUNT(*) FROM {preferred}")
+    if cursor.fetchone()[0] > 0:
+        return preferred
+
+    return fallback
+
+
 def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
     """Execute vCard query for legacy WhatsApp database schema."""
 
@@ -985,14 +1008,15 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_m
         filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid", "android")
 
     remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    vcard_table = _determine_vcard_table(c, modern=False)
     query = f"""SELECT message_row_id,
                     {remote_jid_selection} as key_remote_jid,
                     vcard,
                     messages.media_name,
                     {group_sender_selection} as group_sender_jid
-                FROM messages_vcards
+                FROM {vcard_table}
                     INNER JOIN messages
-                        ON messages_vcards.message_row_id = messages._id
+                        ON {vcard_table}.message_row_id = messages._id
                     INNER JOIN jid
                         ON messages.key_remote_jid = jid.raw_string
                     LEFT JOIN chat
@@ -1028,17 +1052,16 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_m
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "broadcast")
 
-    # Resolve LID chat JIDs to phone number JIDs the same way the message and
-    # media queries do, so the rows match the keys used in the ChatCollection.
     remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    vcard_table = _determine_vcard_table(c, modern=True)
     query = f"""SELECT message_row_id,
                 {remote_jid_selection} as key_remote_jid,
                 vcard,
                 message.text_data as media_name,
                 {group_sender_selection} as group_sender_jid
-             FROM message_vcard
+             FROM {vcard_table}
                 INNER JOIN message
-                    ON message_vcard.message_row_id = message._id
+                    ON {vcard_table}.message_row_id = message._id
                 LEFT JOIN chat
                     ON chat._id = message.chat_row_id
                 INNER JOIN jid
