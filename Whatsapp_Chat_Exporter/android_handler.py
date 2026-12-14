@@ -907,7 +907,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     if message.message_type == 9 and not message.meta and message.data:
         title = str(message.data).replace(" <br>", " ").strip() or None
 
-    if os.path.isfile(file_path):
+    if file_path is not None and os.path.isfile(file_path):
         # Set mime type
         if content["mime_type"] is None:
             guess = mime.guess_type(file_path)[0]
@@ -961,7 +961,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
     else:
         message.file_name = title
-        message.data = "The media is missing"
+        message.data = "The media has not been downloaded" if file_path is None else "The media is missing"
         message.mime = "media"
         message.meta = True
     # "media" above marks a missing file for rendering; keep the recorded type for JSON consumers
