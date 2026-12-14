@@ -971,8 +971,8 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
         f"Processed {total_row_number} vCards in {convert_time_unit(total_time)}")
 
 
-def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
-    """Execute vCard query for modern WhatsApp database schema."""
+def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
+    """Execute vCard query for legacy WhatsApp database schema."""
 
     # Build the filter conditions
     date_filter = f'AND messages.timestamp {filter_date}' if filter_date is not None else ''
@@ -1011,8 +1011,8 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_m
     return c.fetchall()
 
 
-def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
-    """Execute vCard query for legacy WhatsApp database schema."""
+def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
+    """Execute vCard query for modern WhatsApp database schema."""
 
     # Build the filter conditions
     chat_filter_include = get_chat_condition(
