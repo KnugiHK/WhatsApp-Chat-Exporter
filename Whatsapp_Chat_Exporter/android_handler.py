@@ -902,7 +902,8 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         )
     message.media = True
 
-    if os.path.isfile(file_path):
+    # file_path is None when the row has no usable path (e.g. media that was never downloaded)
+    if file_path is not None and os.path.isfile(file_path):
         # Set mime type
         if content["mime_type"] is None:
             guess = mime.guess_type(file_path)[0]
