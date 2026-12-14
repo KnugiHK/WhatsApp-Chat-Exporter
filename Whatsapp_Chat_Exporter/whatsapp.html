@@ -3,24 +3,20 @@
     <head>
         <title>Whatsapp - {{ name }}</title> 
         <meta charset="UTF-8">
-        <script src="https://cdn.tailwindcss.com"></script>
-        <script>
-            tailwind.config = {
-                theme: {
-                    extend: {
-                        colors: {
-                            whatsapp: {
-                                light: '#e7ffdb',
-                                DEFAULT: '#25D366',
-                                dark: '#075E54',
-                                chat: '#efeae2',
-                                'chat-light': '#f0f2f5',
-                            }
-                        }
-                    }
-                }
+        {% if embed_css %}
+        {{ tailwindcss }}
+        {% else %}
+        <script src="{{ tailwindcss }}"></script>
+        {% endif %}
+        <style type="text/tailwindcss">
+            @theme {
+                --color-whatsapp-light: #e7ffdb;
+                --color-whatsapp: #25D366;
+                --color-whatsapp-dark: #075E54;
+                --color-whatsapp-chat: #efeae2;
+                --color-whatsapp-chat-light: #f0f2f5;
             }
-        </script>
+        </style>
         <style>
         body, html {
             height: 100%;
@@ -639,8 +635,8 @@
     };
 
     // Event listeners
-    searchButton.addEventListener('click', showSearch);
-    closeMainSearch.addEventListener('click', hideSearch);
+    searchButton?.addEventListener('click', showSearch);
+    closeMainSearch?.addEventListener('click', hideSearch);
 
     // Handle ESC key
     document.addEventListener('keydown', (event) => {

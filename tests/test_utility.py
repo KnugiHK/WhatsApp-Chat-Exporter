@@ -1,12 +1,16 @@
 import logging
 import os
+import base64
+import hashlib
 import pytest
 import random
 import string
 import subprocess
 import sys
 import time
+from markupsafe import Markup
 from unittest.mock import patch, mock_open, MagicMock
+from Whatsapp_Chat_Exporter import utility
 from Whatsapp_Chat_Exporter.utility import *
 from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
 
@@ -172,6 +176,29 @@ class TestDetermineDay:
         timestamp2 = 1704067200  # January 1, 2024 00:00:00 GMT
         assert determine_day(timestamp1, timestamp2) == datetime(2024, 1, 1).date()
 
+    @pytest.mark.parametrize("last, current", [
+        # Millisecond-scale values are out of fromtimestamp's range everywhere
+        (1678886400, 1678886400000),
+        (1678886400000, 1678886400),
+    ])
+    def test_out_of_range_timestamps_show_no_separator(self, last, current):
+        assert determine_day(last, current) is None
+
+    def test_epoch_timestamp_starts_a_new_day(self):
+        # The clamp used for iOS placeholder rows (#19/#75) renders as the Unix epoch.
+        assert determine_day(0, 1678886400) == datetime.fromtimestamp(1678886400).date()
+
+    @pytest.mark.parametrize("last, current", [
+        (1678886400, -2064145),  # #19: APPLE_TIME + ZMESSAGEDATE for a placeholder row
+        (-2064145, 1678886400),
+        (-2064145, -2064145),
+    ])
+    def test_negative_timestamps_show_no_separator_on_windows(self, last, current):
+        # On Windows, datetime.fromtimestamp raises OSError 22 for negative values.
+        with patch("Whatsapp_Chat_Exporter.utility.datetime") as mock_datetime:
+            mock_datetime.fromtimestamp.side_effect = OSError(22, "Invalid argument")
+            assert determine_day(last, current) is None
+
 
 class TestGetFileName:
     def test_valid_contact_phone_number_no_chat_name(self):
@@ -259,6 +286,98 @@ class TestGetStatusLocation:
     def test_offline_static_not_set(self):
         result = get_status_location("output_folder", "")
         assert result == "https://www.w3schools.com/w3css/4/w3.css"
+
+
+class TestGetTailwindLocation:
+    @patch('os.path.isdir')
+    @patch('os.path.isfile')
+    @patch('os.mkdir')
+    @patch('urllib.request.urlopen')
+    @patch('builtins.open', new_callable=mock_open)
+    def test_offline_static_set(
+        self, mock_open_file, mock_urlopen, mock_mkdir, mock_isfile, mock_isdir, monkeypatch
+    ):
+        mock_isdir.return_value = False
+        mock_isfile.return_value = False
+        mock_response = MagicMock()
+        content = b'Tailwind CSS Content'
+        mock_response.read.return_value = content
+        mock_urlopen.return_value.__enter__.return_value = mock_response
+        checksum = "sha512-" + base64.b64encode(hashlib.sha512(content).digest()).decode("ascii")
+        monkeypatch.setattr(utility, "_TAILWIND_SHA512", checksum)
+        output_folder = "output_folder"
+        offline_static = "offline_static"
+
+        result = get_tailwind_location(output_folder, offline_static)
+
+        assert result == os.path.join(offline_static, "tailwindcss.js")
+        mock_mkdir.assert_called_once_with(os.path.join(output_folder, offline_static))
+        mock_urlopen.assert_called_once_with(
+            "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
+        )
+        mock_open_file.assert_called_once_with(
+            os.path.join(output_folder, offline_static, "tailwindcss.js"), "wb"
+        )
+        mock_open_file().write.assert_called_once_with(b'Tailwind CSS Content')
+
+    def test_offline_static_not_set(self):
+        result = get_tailwind_location("output_folder", "")
+        assert result == "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
+
+    @patch('urllib.request.urlopen')
+    def test_embed_css_returns_verified_content_without_creating_a_file(
+        self, mock_urlopen, monkeypatch
+    ):
+        content = b"window.tailwindReady = true;"
+        mock_response = MagicMock()
+        mock_response.read.return_value = content
+        mock_urlopen.return_value.__enter__.return_value = mock_response
+        checksum = "sha512-" + base64.b64encode(
+            hashlib.sha512(content).digest()
+        ).decode("ascii")
+        monkeypatch.setattr(utility, "_TAILWIND_SHA512", checksum)
+
+        result = get_tailwind_location(
+            "output_folder", "offline_static", embed_css=True
+        )
+
+        assert isinstance(result, Markup)
+        assert result == f"<script>{content.decode('utf-8')}</script>"
+        mock_urlopen.assert_called_once_with(utility._TAILWIND_URL)
+
+    @patch('os.path.isdir')
+    @patch('os.path.isfile')
+    @patch('os.mkdir')
+    @patch('urllib.request.urlopen')
+    @patch('builtins.open', new_callable=mock_open)
+    def test_checksum_mismatch_aborts_before_writing(
+        self, mock_open_file, mock_urlopen, mock_mkdir, mock_isfile, mock_isdir
+    ):
+        mock_isdir.return_value = False
+        mock_isfile.return_value = False
+        mock_response = MagicMock()
+        mock_response.read.return_value = b'Unexpected Tailwind content'
+        mock_urlopen.return_value.__enter__.return_value = mock_response
+
+        with pytest.raises(ValueError, match="Tailwind CSS checksum mismatch"):
+            get_tailwind_location("output_folder", "offline_static")
+
+        mock_open_file.assert_not_called()
+
+    @patch('os.path.isdir')
+    @patch('os.path.isfile')
+    @patch('urllib.request.urlopen')
+    @patch('builtins.open', new_callable=mock_open, read_data=b'Unexpected cached content')
+    def test_cached_checksum_mismatch_aborts(
+        self, mock_open_file, mock_urlopen, mock_isfile, mock_isdir
+    ):
+        mock_isdir.return_value = True
+        mock_isfile.return_value = True
+
+        with pytest.raises(ValueError, match="Tailwind CSS checksum mismatch"):
+            get_tailwind_location("output_folder", "offline_static")
+
+        mock_urlopen.assert_not_called()
 
 
 class TestSafeName:

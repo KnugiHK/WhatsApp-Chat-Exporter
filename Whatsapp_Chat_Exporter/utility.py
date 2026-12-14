@@ -7,6 +7,9 @@ import unicodedata
 import re
 import math
 import shutil
+import base64
+import hashlib
+import hmac
 from markupsafe import Markup, escape
 from datetime import datetime, timedelta, date
 from enum import IntEnum
@@ -19,6 +22,8 @@ from enum import StrEnum, IntEnum
 MAX_SIZE = 4 * 1024 * 1024  # Default 4MB
 LARGE_HTML_SIZE = 25 * 1024 * 1024  # Browsers may not display files much larger than this in full
 ROW_SIZE = 0x3D0
+_TAILWIND_URL = "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
+_TAILWIND_SHA512 = "sha512-xCs21RNfgPY1W7cfdGRgRrPeXBUEYMc2sOngj6u7tWum4FtlCIRmFpDBUZ8pJUVeV3rSnPIHeqkhOawpfqM3Dg=="
 
 def convert_time_unit(time_second: int) -> str:
     """Converts a time duration in seconds to a human-readable string.
@@ -115,6 +120,19 @@ def readable_to_bytes(size_str: str) -> int:
     return int(float(number) * SIZE_UNITS[unit])
 
 
+def _date_from_timestamp(timestamp: int | float) -> date | None:
+    """System-local date for a timestamp, or None when the platform cannot render it.
+
+    TODO Note: once the tree is no longer frozen, prefer re-expressing this and the
+    media_timestamp epoch fallback on top of one shared safe_fromtimestamp
+    primitive instead of separate per-module guards.
+    """
+    try:
+        return datetime.fromtimestamp(timestamp).date()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
 def determine_day(last: int, current: int) -> date | None:
     """Determines if the day has changed between two timestamps. Exposed to Jinja's environment.
 
@@ -123,14 +141,18 @@ def determine_day(last: int, current: int) -> date | None:
         current: The timestamp of the current message.
 
     Returns:
-        The date of the current message if it's a different day than the last message, otherwise None.
+        The date of the current message if it's a different day than the last message,
+        otherwise None. Also None when either timestamp cannot be rendered as a date,
+        in which case no separator is shown.
+    
+    Notes:
+        TODO: The current behavior fix the crash but may not be canonical to WhatsApp.
     """
-    _last = datetime.fromtimestamp(last).date()
-    _current = datetime.fromtimestamp(current).date()
-    if _last == _current:
+    _last = _date_from_timestamp(last)
+    _current = _date_from_timestamp(current)
+    if _last is None or _current is None or _last == _current:
         return None
-    else:
-        return _current
+    return _current
 
 
 def check_update(include_beta: bool = False) -> int:
@@ -203,6 +225,8 @@ def rendering(
     msgs,
     contact,
     w3css,
+    tailwindcss,
+    embed_css,
     chat,
     headline,
     next=False,
@@ -227,6 +251,8 @@ def rendering(
                 their_avatar=chat.their_avatar,
                 their_avatar_thumb=their_avatar_thumb,
                 w3css=w3css,
+                tailwindcss=tailwindcss,
+                embed_css=embed_css,
                 next=next,
                 previous=previous,
                 status=chat.status,
@@ -250,7 +276,7 @@ def import_from_json(json_file: str, data: ChatCollection):
         json_file: The path to the JSON file.
         data: The dictionary to store the imported chat data.
     """
-    with open(json_file) as f:
+    with open(json_file, encoding="utf-8") as f:
         temp_data = json.loads(f.read())
     total_row_number = len(tuple(temp_data.keys()))
     with tqdm(total=total_row_number, desc="Importing chats from JSON", unit="chat", leave=False) as pbar:
@@ -318,7 +344,7 @@ class IncrementalMerger:
         Returns:
             Loaded JSON data.
         """
-        with open(file_path) as file:
+        with open(file_path, encoding="utf-8") as file:
             return json.load(file)
 
     def _parse_chats_from_json(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -379,7 +405,7 @@ class IncrementalMerger:
             target_path: Path to target file.
             merged_data: Merged JSON data.
         """
-        with open(target_path, 'w') as merged_file:
+        with open(target_path, 'w', encoding="utf-8") as merged_file:
             json.dump(
                 merged_data,
                 merged_file,
@@ -636,6 +662,10 @@ CRYPT14_OFFSETS = (
     {"iv": 67, "db": 196},
 )
 
+# 1, 25 = image/jpeg, 3, 28 = video/mp4, 13, 62 = video/mp4 (GIF),
+# 42, 43 = view-once image/video, 57 = image/jpeg
+MEDIA_WITH_CAPTION = {1, 3, 13, 25, 28, 42, 43, 57, 62}
+
 
 class Crypt(IntEnum):
     CRYPT15 = 15
@@ -748,7 +778,7 @@ def determine_metadata(content: sqlite3.Row, init_msg: str | None) -> Markup | N
     return msg
 
 
-def get_status_location(output_folder: str, offline_static: str) -> str:
+def get_status_location(output_folder: str, offline_static: str | None) -> str:
     """
     Gets the location of the W3.CSS file, either from web or local storage.
 
@@ -773,6 +803,48 @@ def get_status_location(output_folder: str, offline_static: str) -> str:
                 f.write(resp.read())
     w3css = os.path.join(offline_static, "w3.css")
     return w3css
+
+
+def get_tailwind_location(
+    output_folder: str,
+    offline_static: str | None,
+    embed_css: bool = False,
+) -> str:
+    """Gets the Tailwind script URL, local path, or verified inline source."""
+    def verify_checksum(content: bytes) -> None:
+        checksum = (
+            "sha512-"
+            + base64.b64encode(hashlib.sha512(content).digest()).decode("ascii")
+        )
+        if not hmac.compare_digest(checksum, _TAILWIND_SHA512):
+            raise ValueError(f"Tailwind CSS checksum mismatch for {_TAILWIND_URL}")
+
+    if not embed_css and not offline_static:
+        return _TAILWIND_URL
+    import urllib.request
+
+    if embed_css:
+        with urllib.request.urlopen(_TAILWIND_URL) as resp:
+            content = resp.read()
+        verify_checksum(content)
+        return Markup(f"<script>{content.decode('utf-8')}</script>")
+
+    static_folder = os.path.join(output_folder, offline_static)
+    if not os.path.isdir(static_folder):
+        os.mkdir(static_folder)
+    tailwind_path = os.path.join(static_folder, "tailwindcss.js")
+    downloaded = not os.path.isfile(tailwind_path)
+    if downloaded:
+        with urllib.request.urlopen(_TAILWIND_URL) as resp:
+            content = resp.read()
+    else:
+        with open(tailwind_path, "rb") as f:
+            content = f.read()
+    verify_checksum(content)
+    if downloaded:
+        with open(tailwind_path, "wb") as f:
+            f.write(content)
+    return os.path.join(offline_static, "tailwindcss.js")
 
 
 def check_jid_map(db: sqlite3.Connection) -> bool:
@@ -838,6 +910,27 @@ def get_transcription_selection(db: sqlite3.Connection) -> str:
         return "message_media.raw_transcription_text AS transcription_text"
     else:
         return "NULL AS transcription_text"
+
+
+def get_media_caption_selection(db: sqlite3.Connection) -> str:
+    """
+    Returns the SQL selection statement for the media caption based on the database schema.
+
+    On the new schema, documents keep their caption in message_media.media_caption.
+
+    Args:
+        db (sqlite3.Connection): The SQLite database connection.
+    Returns:
+        str: The SQL selection statement for the media caption.
+    """
+    cursor = db.cursor()
+    cursor.execute("PRAGMA table_info(message_media)")
+    columns = [row[1] for row in cursor.fetchall()]
+
+    if "media_caption" in columns:
+        return "message_media.media_caption AS media_caption"
+    else:
+        return "NULL AS media_caption"
 
 
 def setup_template(template: str | None, no_avatar: bool, experimental: bool = False) -> jinja2.Template:

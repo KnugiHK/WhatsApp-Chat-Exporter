@@ -11,12 +11,16 @@ from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from contextlib import closing
 from base64 import b64decode, b64encode
-from datetime import datetime
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
-from Whatsapp_Chat_Exporter.utility import MAX_SIZE, ROW_SIZE, JidType, Device, get_jid_map_join
+from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_join
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
-from Whatsapp_Chat_Exporter.utility import get_status_location, convert_time_unit, get_jid_map_selection
-from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files
+from Whatsapp_Chat_Exporter.utility import (
+    get_status_location,
+    get_tailwind_location,
+    convert_time_unit,
+    get_jid_map_selection,
+)
+from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -96,7 +100,8 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                 filter_date,
                 filter_chat,
                 data.get_system("transcription_selection"),
-                data.get_system("jid_map_exists")
+                data.get_system("jid_map_exists"),
+                data.get_system("media_caption_selection")
             )
             table_message = True
         except Exception as e:
@@ -255,7 +260,8 @@ def _get_messages_cursor_new(
     filter_date,
     filter_chat,
     transcription_selection,
-    jid_map_exists
+    jid_map_exists,
+    media_caption_selection
 ):
     """Get cursor for new database schema."""
     empty_filter = get_cond_for_empty(
@@ -302,7 +308,8 @@ def _get_messages_cursor_new(
                                 WHEN receipt_user.played_timestamp > 0 THEN receipt_user.played_timestamp
                                 ELSE receipt_user.played_timestamp
                             END AS read_timestamp,
-                            {transcription_selection}
+                            {transcription_selection},
+                            {media_caption_selection}
                     FROM message
                         LEFT JOIN message_quoted
                             ON message_quoted.message_row_id = message._id
@@ -415,7 +422,10 @@ def _process_single_message(data, content, table_message, timezone_offset):
         message.caption = content["media_caption"]
     elif table_message:
         # New schema
-        if content["media_wa_type"] == 1 and content["data"] is not None:
+        if content["media_caption"] and content["media_wa_type"] != 15:
+            # A deleted message (15) shows no caption.
+            message.caption = content["media_caption"]
+        elif content["media_wa_type"] in MEDIA_WITH_CAPTION and content["data"] is not None:
             message.caption = content["data"]
         elif content["media_wa_type"] == 2 and content["transcription_text"] is not None:
             message.caption = f'"{content["transcription_text"]}"'
@@ -706,7 +716,6 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         content_cursor = _get_media_cursor_new(
             c, filter_empty, filter_date, filter_chat)
 
-    content = content_cursor.fetchone()
     mime = MimeTypes()
 
     # Ensure thumbnails directory exists
@@ -876,6 +885,21 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     file_path = f"{media_folder}/{content['file_path']}"
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"])
+    # Copy the text data to caption if it is missing. This is done for
+    # messages that have no caption, are not meta messages, and have
+    # text data in message.data (2 = Audio, 9 = Documents, whose text data is
+    # the document title, 20 = Stickers).
+    if (
+        message.caption is None
+        and not message.meta
+        and message.data
+        and message.message_type not in (2, 9, 20)
+    ):
+        message.caption = str(message.data).replace(" <br>", "\n")
+        logging.warning(
+            f"The caption hit the fallback for message {message.key_id} in chat {current_chat.name}. "
+            f"Please report the message type ({message.message_type}) to the developers."
+        )
     message.media = True
 
     if os.path.isfile(file_path):
@@ -1081,15 +1105,35 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_m
     return c.fetchall()
 
 
+def _get_vcard_file_path(path, file_name, vcard):
+    """Return a path for this vCard that no different vCard already uses.
+
+    vCard files are named after the contact's display name, so two different
+    cards called e.g. "Alice" would otherwise share one file. An identical
+    card reuses its existing file.
+    """
+    content = vcard.encode("utf-8")
+    candidate = os.path.join(path, f"{file_name}.vcf")
+    counter = 1
+    while os.path.isfile(candidate):
+        # Compare bytes: vCards use CRLF, which text mode would translate
+        with open(candidate, "rb") as f:
+            if f.read() == content:
+                break
+        candidate = os.path.join(path, f"{file_name}_{counter}.vcf")
+        counter += 1
+    return candidate
+
+
 def _process_vcard_row(row, path, data):
     """Process a single vCard row and save to file."""
     media_name = row["media_name"] if row["media_name"] is not None else "Undefined vCard File"
     file_name = "".join(x for x in media_name if x.isalnum())
     file_name = file_name.encode('utf-8')[:230].decode('utf-8', 'ignore')
-    file_path = os.path.join(path, f"{file_name}.vcf")
+    file_path = _get_vcard_file_path(path, file_name, row["vcard"])
 
     if not os.path.isfile(file_path):
-        with open(file_path, "w", encoding="utf-8") as f:
+        with open(file_path, "w", encoding="utf-8", newline="") as f:
             f.write(row["vcard"])
 
     chat = data.get_chat(row["key_remote_jid"])
@@ -1098,10 +1142,15 @@ def _process_vcard_row(row, path, data):
         logging.warning(
             f"vCard skipped, message {row['message_row_id']} in chat {row['key_remote_jid']} not found")
         return
-    message.data = (
-        Markup("This media include the following vCard file(s):<br>")
-        + Markup(f'<a href="{escape(file_path)}">{escape(media_name)}</a>')
-    )
+    link = Markup(f'<a href="{escape(file_path)}">{escape(media_name)}</a>')
+    if message.mime == "text/x-vcard" and message.data:
+        # A message can carry several vCards; list them all
+        message.data = message.data + Markup("<br>") + link
+    else:
+        message.data = (
+            Markup("This media include the following vCard file(s):<br>")
+            + link
+        )
     message.mime = "text/x-vcard"
     message.meta = True
 
@@ -1336,11 +1385,12 @@ def create_html(
     output_folder,
     template=None,
     embedded=False,
-    offline_static=False,
+    offline_static: str | None = None,
     maximum_size=None,
     no_avatar=False,
     experimental=False,
-    headline=None
+    headline=None,
+    embed_css=False,
 ):
     """Generate HTML chat files from data."""
     template = setup_template(template, no_avatar, experimental)
@@ -1352,6 +1402,7 @@ def create_html(
         os.mkdir(output_folder)
 
     w3css = get_status_location(output_folder, offline_static)
+    tailwindcss = get_tailwind_location(output_folder, offline_static, embed_css)
     used_file_names = set()
 
     with tqdm(total=total_row_number, desc="Generating HTML", unit="file", leave=False) as pbar:
@@ -1374,6 +1425,8 @@ def create_html(
                     output_folder,
                     template,
                     w3css,
+                    tailwindcss,
+                    embed_css,
                     maximum_size,
                     headline
                 )
@@ -1386,6 +1439,8 @@ def create_html(
                     output_folder,
                     template,
                     w3css,
+                    tailwindcss,
+                    embed_css,
                     headline
                 )
 
@@ -1410,7 +1465,18 @@ def _get_unique_html_name(file_name, used_names):
     return name
 
 
-def _generate_single_chat(current_chat, safe_file_name, name, contact, output_folder, template, w3css, headline):
+def _generate_single_chat(
+    current_chat,
+    safe_file_name,
+    name,
+    contact,
+    output_folder,
+    template,
+    w3css,
+    tailwindcss,
+    embed_css,
+    headline,
+):
     """Generate a single HTML file for a chat."""
     output_file_name = f"{output_folder}/{safe_file_name}.html"
     rendering(
@@ -1420,13 +1486,27 @@ def _generate_single_chat(current_chat, safe_file_name, name, contact, output_fo
         current_chat.values(),
         contact,
         w3css,
+        tailwindcss,
+        embed_css,
         current_chat,
         headline,
         False
     )
 
 
-def _generate_paginated_chat(current_chat, safe_file_name, name, contact, output_folder, template, w3css, maximum_size, headline):
+def _generate_paginated_chat(
+    current_chat,
+    safe_file_name,
+    name,
+    contact,
+    output_folder,
+    template,
+    w3css,
+    tailwindcss,
+    embed_css,
+    maximum_size,
+    headline,
+):
     """Generate multiple HTML files for a chat when pagination is required."""
     current_size = 0
     current_page = 1
@@ -1455,6 +1535,8 @@ def _generate_paginated_chat(current_chat, safe_file_name, name, contact, output
                 render_box,
                 contact,
                 w3css,
+                tailwindcss,
+                embed_css,
                 current_chat,
                 headline,
                 next=f"{safe_file_name}-{current_page + 1}.html",
@@ -1478,6 +1560,8 @@ def _generate_paginated_chat(current_chat, safe_file_name, name, contact, output
                     render_box,
                     contact,
                     w3css,
+                    tailwindcss,
+                    embed_css,
                     current_chat,
                     headline,
                     False,
@@ -1500,7 +1584,7 @@ def create_txt(data, output):
         else:
             contact = jik.replace('+', '')
 
-        file_name = _get_unique_txt_name(contact, jik, used_names)
+        file_name = _get_unique_txt_name(_safe_txt_name(contact, jik), jik, used_names)
         output_file = os.path.join(output, f"{file_name}.txt")
 
         with open(output_file, "w", encoding="utf8") as f:
@@ -1514,17 +1598,40 @@ def create_txt(data, output):
                 f.write(f"{formatted_message}\n")
 
 
+_TXT_FORBIDDEN = set('\\/:*?"<>|')
+_TXT_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_CLEAN_TABLE = str.maketrans("", "", "".join(_TXT_FORBIDDEN) + "".join(map(chr, range(32))))
+
+
+def _safe_txt_name(name, jik):
+    """Return a file name that every common file system accepts, keeping the chat name readable.
+
+    Characters Windows does not allow in file names (\\ / : * ? " < > | and control characters) are
+    removed, as are the spaces and dots at the end, which Windows drops silently. A device name such
+    as CON gets an underscore, and an empty result falls back to the chat's JID.
+    """
+    clean = (
+        name.translate(_CLEAN_TABLE).strip().rstrip(" .")
+        or jik.translate(_CLEAN_TABLE).strip().rstrip(" .")
+    )
+
+    if clean.split(".")[0].strip().upper() in _TXT_RESERVED:
+        return f"{clean}_"
+
+    return clean
+
+
 def _get_unique_txt_name(contact, jik, used_names):
     """Return a text file name that is not used by another chat."""
     name = contact
     if name.casefold() in used_names:
         clean_jid = ''.join(char for char in jik if char not in r'\/:*?"<>|')
-        name = f"{contact} ({clean_jid})"
+        name = f"{contact}-{clean_jid}"
 
     base_name = name
     counter = 2
     while name.casefold() in used_names:
-        name = f"{base_name} {counter}"
+        name = f"{base_name}-{counter}"
         counter += 1
 
     used_names.add(name.casefold())
@@ -1533,7 +1640,7 @@ def _get_unique_txt_name(contact, jik, used_names):
 
 def _format_message_for_txt(message, contact):
     """Format a message for text output."""
-    date = datetime.fromtimestamp(message.timestamp).date()
+    date = _date_from_timestamp(message.timestamp)
 
     # Determine the sender name
     if message.from_me:
@@ -1541,7 +1648,8 @@ def _format_message_for_txt(message, contact):
     else:
         name = message.sender if message.sender else contact
 
-    prefix = f"[{date} {message.time}] {name}: "
+    date_prefix = f"{date} " if date is not None else ""
+    prefix = f"[{date_prefix}{message.time}] {name}: "
     prefix_length = len(prefix)
 
     # Handle different message types

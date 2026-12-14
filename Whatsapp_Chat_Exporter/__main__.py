@@ -8,6 +8,7 @@ import json
 import string
 import glob
 import logging
+import sys
 import importlib.metadata
 from Whatsapp_Chat_Exporter import android_crypt, exported_handler, android_handler
 from Whatsapp_Chat_Exporter import ios_handler, ios_media_handler
@@ -16,7 +17,7 @@ from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt
 from Whatsapp_Chat_Exporter.utility import readable_to_bytes, safe_name, bytes_to_readable
 from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, check_update
 from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType
-from Whatsapp_Chat_Exporter.utility import get_transcription_selection, check_jid_map
+from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection, check_jid_map
 from argparse import ArgumentParser, SUPPRESS
 from datetime import datetime
 from getpass import getpass
@@ -45,6 +46,9 @@ WTSEXPORTER_BANNER = f"""=======================================================
 {f"Version: {__version__}".center(104)}
 ========================================================================================================"""
 
+
+# Third-party notices file bundled into Nuitka standalone binaries.
+LICENSES_FILENAME = "THIRD-PARTY-NOTICES.txt"
 
 # Media subdirectories to copy when --create-separated-media is enabled.
 # Unreferenced files in the original tree are ignored
@@ -151,7 +155,7 @@ def setup_argument_parser() -> ArgumentParser:
     )
     json_group.add_argument(
         "--tg", "--telegram", dest="telegram", default=False, action='store_true',
-        help="Output the JSON in a format compatible with Telegram export (implies json-per-chat)"
+        help="Output the JSON in a format compatible with Telegram export (implies --per-chat)"
     )
     json_group.add_argument(
         "--per-chat", dest="json_per_chat", default=False, action='store_true',
@@ -175,6 +179,10 @@ def setup_argument_parser() -> ArgumentParser:
     html_group.add_argument(
         "--offline", dest="offline", default=None,
         help="Relative path to offline static files"
+    )
+    html_group.add_argument(
+        "--embed-css", dest="embed_css", default=False, action='store_true',
+        help="Embed the Tailwind runtime directly in each HTML file"
     )
     html_group.add_argument(
         "--no-avatar", dest="no_avatar", default=False, action='store_true',
@@ -309,6 +317,10 @@ def setup_argument_parser() -> ArgumentParser:
         help="Specify the maximum number of worker for bruteforce decryption."
     )
     misc_group.add_argument(
+        "--licenses", dest="licenses", default=False, action='store_true',
+        help="Print the bundled third-party license notices (Nuitka standalone binary only)"
+    )
+    misc_group.add_argument(
         "--no-banner", dest="no_banner", default=False, action='store_true',
         help="Do not show the banner"
     )
@@ -318,6 +330,33 @@ def setup_argument_parser() -> ArgumentParser:
     )
 
     return parser
+
+
+def is_nuitka_compiled() -> bool:
+    """Return whether the current code is running as a Nuitka-compiled binary."""
+    return "__compiled__" in globals()
+
+
+def print_licenses() -> int:
+    """Print the third-party license notices bundled with the Nuitka binary."""
+    module_dir = os.path.dirname(os.path.abspath(__file__))
+    candidates = (
+        os.path.join(module_dir, LICENSES_FILENAME),
+        os.path.join(os.path.dirname(module_dir), LICENSES_FILENAME),
+        os.path.join(os.path.dirname(os.path.abspath(sys.argv[0])), LICENSES_FILENAME),
+    )
+
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            with open(candidate, encoding="utf-8") as licenses_file:
+                sys.stdout.write(licenses_file.read())
+            return 0
+
+    logging.error(
+        f"{LICENSES_FILENAME} was not found in the standalone binary. "
+        "See https://wts.knugi.dev/docs?dest=osl for the license notices."
+    )
+    return 1
 
 
 def validate_args(parser: ArgumentParser, args) -> None:
@@ -599,6 +638,8 @@ def process_messages(args, data: ChatCollection) -> None:
             data.set_system("jid_map_exists", check_jid_map(db))
             data.set_system("transcription_selection",
                             get_transcription_selection(db))
+            data.set_system("media_caption_selection",
+                            get_media_caption_selection(db))
         else:
             message_handler = ios_handler
 
@@ -642,6 +683,14 @@ def process_calls(args, db, data: ChatCollection, filter_chat, timing) -> None:
             ios_handler.calls(cdb, data, timing, filter_chat)
 
 
+def _same_directory(a, b) -> bool:
+    """True if a and b are the same existing directory."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return False
+
+
 def handle_media_directory(args) -> None:
     """Handle media directory copying or moving."""
     if os.path.isdir(args.media):
@@ -654,7 +703,7 @@ def handle_media_directory(args) -> None:
             # --move-media moves the complete folder, even in separated mode
             if os.path.isdir(media_path):
                 logging.info(
-                    f"WhatsApp directory already exists in output directory. Skipping...")
+                    "WhatsApp directory already exists in output directory. Skipping...")
             else:
                 try:
                     logging.info(f"Moving media directory...",
@@ -665,6 +714,12 @@ def handle_media_directory(args) -> None:
                 except PermissionError:
                     logging.warning("Cannot remove original WhatsApp directory. "
                                     "Perhaps the directory is opened?")
+        elif getattr(args, "separate_media", False) and _same_directory(args.media, media_path):
+            # The media directory is already the one in the output directory (for example
+            # -m WhatsApp -o .): the generated folders are in place, copying them onto
+            # themselves would fail with "are the same file".
+            logging.info(
+                "Media directory is already in the output directory. Skipping...")
         elif getattr(args, "separate_media", False):
             # Use getattr for partial test namespaces. In separated mode, only
             # copy the referenced generated folders (overwriting stale ones)
@@ -709,7 +764,8 @@ def create_output_files(args, data: ChatCollection) -> None:
             args.size,
             args.no_avatar,
             args.telegram_theme,
-            args.headline
+            args.headline,
+            args.embed_css
         )
 
     # Create text files if requested
@@ -742,7 +798,7 @@ def export_single_json(args, data: dict) -> None:
     if not os.path.isabs(json_file):
         json_file = os.path.join(args.output, json_file)
 
-    with open(json_file, "w") as f:
+    with open(json_file, "w", encoding="utf-8") as f:
         json_data = json.dumps(
             data,
             ensure_ascii=not args.avoid_encoding_json,
@@ -751,6 +807,27 @@ def export_single_json(args, data: dict) -> None:
         logging.info(f"Writing JSON file...", extra={"clear": True})
         f.write(json_data)
     logging.info(f"JSON file saved...({bytes_to_readable(len(json_data))})")
+
+
+def _get_unique_json_name(contact, jik, used_names):
+    """Return a per-chat JSON file name that no other chat in this export uses.
+
+    The check runs on the sanitized name, because different chat names can
+    sanitize to the same file name. A colliding chat is told apart by its
+    chat id, so its file name does not depend on the export order.
+    """
+    name = safe_name(contact)
+    if name.casefold() in used_names:
+        name = safe_name(f"{contact}-{jik}")
+
+    base_name = name
+    counter = 2
+    while name.casefold() in used_names:
+        name = f"{base_name}_{counter}"
+        counter += 1
+
+    used_names.add(name.casefold())
+    return name
 
 
 def export_multiple_json(args, data: dict) -> None:
@@ -766,6 +843,7 @@ def export_multiple_json(args, data: dict) -> None:
 
     # Export each chat
     total = len(data.keys())
+    used_file_names = set()
     with tqdm(total=total, desc="Generating JSON files", unit="file", leave=False) as pbar:
         for jik in data.keys():
             if data[jik]["name"] is not None:
@@ -778,7 +856,8 @@ def export_multiple_json(args, data: dict) -> None:
                     jik, data[jik], args.timezone_offset)
             else:
                 messages = {jik: data[jik]}
-            with open(f"{json_path}/{safe_name(contact)}.json", "w") as f:
+            file_name = _get_unique_json_name(contact, jik, used_file_names)
+            with open(f"{json_path}/{file_name}.json", "w", encoding="utf-8") as f:
                 file_content = json.dumps(
                     messages,
                     ensure_ascii=not args.avoid_encoding_json,
@@ -805,7 +884,8 @@ def process_exported_chat(args, data: ChatCollection) -> None:
             args.size,
             args.no_avatar,
             args.telegram_theme,
-            args.headline
+            args.headline,
+            args.embed_css
         )
 
     # Copy files to output directory
@@ -836,7 +916,7 @@ def setup_logging(level):
     if level == logging.DEBUG:
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log_handler_file = logging.FileHandler(
-            f"wtsexporter-debug-{timestamp}.log", mode="w")
+            f"wtsexporter-debug-{timestamp}.log", mode="w", encoding="utf-8")
         log_handler_file.terminator = ""
         log_handler_file.addFilter(ClearLineFilter())
         handlers.append(log_handler_file)
@@ -853,6 +933,15 @@ def main():
     # Set up and parse arguments
     parser = setup_argument_parser()
     args = parser.parse_args()
+
+    # License notices are only embedded in the Nuitka-compiled standalone binary.
+    if args.licenses:
+        if not is_nuitka_compiled():
+            parser.error(
+                "--licenses is only available in the Nuitka-compiled standalone binary. "
+                "See https://wts.knugi.dev/docs?dest=osl for the license notices."
+            )
+        exit(print_licenses())
 
     # Print banner if not suppressed
     if not args.no_banner:
@@ -898,7 +987,8 @@ def main():
             args.size,
             args.no_avatar,
             args.telegram_theme,
-            args.headline
+            args.headline,
+            args.embed_css
         )
     elif args.exported:
         # Process exported chat
