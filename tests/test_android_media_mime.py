@@ -1,4 +1,3 @@
-from base64 import b64encode
 from mimetypes import MimeTypes
 
 import pytest
@@ -43,60 +42,6 @@ def test_existing_file(tmp_path):
     message = _run(tmp_path, file_exists=True)
     assert message.mime == "image/jpeg"
     assert message.original_mime == "image/jpeg"
-
-
-def test_media_paths_are_stored_as_browser_compatible_file_urls(tmp_path):
-    media_folder = tmp_path / "WhatsApp Media"
-    image = media_folder / "Media" / "IMG 1.jpg"
-    image.parent.mkdir(parents=True)
-    image.write_bytes(b"\xff\xd8\xff")
-    (media_folder / "thumbnails").mkdir()
-
-    data = ChatCollection()
-    chat = data.add_chat(CHAT_JID, ChatStore(Device.ANDROID))
-    chat.add_message(1, Message(from_me=False, timestamp=1700000000, time=1700000000, key_id="1"))
-    content = {
-        "file_path": "Media/IMG 1.jpg",
-        "key_remote_jid": CHAT_JID,
-        "message_row_id": 1,
-        "mime_type": "image/jpeg",
-        "thumbnail": b"thumbnail",
-        "file_hash": b64encode(b"hash"),
-    }
-
-    _process_single_media(data, content, str(media_folder), MimeTypes(), separate_media=False)
-
-    message = chat.get_message(1)
-    expected_thumb_uri = (media_folder / "thumbnails" / "68617368.png").as_uri()
-    assert message.data == image.as_uri()
-    assert message.thumb == expected_thumb_uri
-
-
-def test_relative_media_paths_remain_relative(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    media_folder = "WhatsApp"
-    image = tmp_path / media_folder / "Media" / "IMG-1.jpg"
-    image.parent.mkdir(parents=True)
-    image.write_bytes(b"\xff\xd8\xff")
-    (tmp_path / media_folder / "thumbnails").mkdir()
-
-    data = ChatCollection()
-    chat = data.add_chat(CHAT_JID, ChatStore(Device.ANDROID))
-    chat.add_message(1, Message(from_me=False, timestamp=1700000000, time=1700000000, key_id="1"))
-    content = {
-        "file_path": "Media/IMG-1.jpg",
-        "key_remote_jid": CHAT_JID,
-        "message_row_id": 1,
-        "mime_type": "image/jpeg",
-        "thumbnail": b"thumbnail",
-        "file_hash": b64encode(b"hash"),
-    }
-
-    _process_single_media(data, content, media_folder, MimeTypes(), separate_media=False)
-
-    message = chat.get_message(1)
-    assert message.data == "WhatsApp/Media/IMG-1.jpg"
-    assert message.thumb == "WhatsApp/thumbnails/68617368.png"
 
 
 def test_original_mime_survives_json_round_trip(tmp_path):

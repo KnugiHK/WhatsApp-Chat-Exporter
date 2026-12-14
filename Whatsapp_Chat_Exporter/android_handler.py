@@ -721,9 +721,11 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     # Ensure thumbnails directory exists
     Path(f"{media_folder}/thumbnails").mkdir(parents=True, exist_ok=True)
 
+    resolved_media_folder = os.path.realpath(media_folder)
+
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := _fetch_row_safely(content_cursor)) is not None:
-            _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files,
+            _process_single_media(data, content, resolved_media_folder, mime, separate_media, fix_dot_files,
                                   embed_exif, rename_media, timezone_offset)
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
@@ -882,7 +884,7 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
     """Process a single media file."""
-    file_path = sanitize_path_join(os.path.realpath(media_folder), content['file_path'])
+    file_path = sanitize_path_join(media_folder, content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"])
     # Copy the text data to caption if it is missing. This is done for
@@ -932,7 +934,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if separate_media:
             chat_display_name = safe_name(current_chat.name or message.sender
                                           or content["key_remote_jid"].split('@')[0])
-            current_filename = os.path.basename(file_path)
+            current_filename = file_path.split("/")[-1]
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
             Path(new_folder).mkdir(parents=True, exist_ok=True)
@@ -955,7 +957,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             )
         else:
             final_path = file_path
-        message.data = _media_path_for_html(media_folder, final_path)
+        message.data = final_path
         message.file_name = title or os.path.basename(final_path)
         message.file_size = os.path.getsize(final_path)
         message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
@@ -973,16 +975,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if not os.path.isfile(thumb_path):
             with open(thumb_path, "wb") as f:
                 f.write(content["thumbnail"])
-        message.thumb = _media_path_for_html(media_folder, thumb_path)
-
-
-def _media_path_for_html(media_folder, file_path):
-    """Keep relative media paths relative; encode absolute paths as file URLs."""
-    if os.path.isabs(media_folder):
-        return Path(file_path).as_uri()
-    if os.path.isabs(file_path):
-        file_path = os.path.relpath(file_path)
-    return Path(file_path).as_posix()
+        message.thumb = thumb_path
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
