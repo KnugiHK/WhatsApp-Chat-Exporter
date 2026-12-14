@@ -653,10 +653,24 @@ def get_chat_condition(
 
 
 def sanitize_path_join(resolved_base: str, raw_path: str) -> str | None:
+    """Sanitizes a path by joining it with a resolved base path and ensuring it's within the base.
+
+    Args:
+        resolved_base (str): The normalized, absolute base path (e.g., via os.path.abspath). Trusted data.
+        raw_path (str): The raw path to join. Untrusted data.
+
+    Returns:
+        str | None: The sanitized path or None if invalid.
+    """
     if not raw_path or "\x00" in raw_path:
         return None
 
-    clean = os.path.splitdrive(raw_path)[1].replace("\\", "/").lstrip("/")
+    clean = raw_path.replace("\\", "/").lstrip("/")
+
+    # Strip Windows drive letters (e.g., "C:foo" -> "foo"), without misinterpreting "::$DATA"
+    if len(clean) >= 2 and clean[1] == ":" and clean[0].isalpha():
+        clean = clean[2:].lstrip("/")
+
     parts = [p for p in clean.split("/") if p not in ("", ".", "..")]
 
     if parts and parts[0].startswith("~"):
@@ -672,19 +686,10 @@ def sanitize_path_join(resolved_base: str, raw_path: str) -> str | None:
     if not parts[-1]:
         return None
 
-    safe_rel_path = os.path.join(*parts)
-
-    try:
-        destination = os.path.realpath(os.path.join(resolved_base, safe_rel_path))
-    except OSError:
-        return None
-
-    # Prevents returning resolved_base itself if a symlink inside points to the root
-    if destination == resolved_base:
-        return None
-
     # Ensure the destination is within the resolved base directory
-    if os.path.commonpath([resolved_base, destination]) != resolved_base:
+    destination = os.path.abspath(os.path.join(resolved_base, *parts))
+    base_prefix = resolved_base if resolved_base.endswith(os.sep) else resolved_base + os.sep
+    if not destination.startswith(base_prefix):
         return None
 
     return destination

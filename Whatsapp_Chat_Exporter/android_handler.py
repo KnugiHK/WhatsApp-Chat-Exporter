@@ -721,9 +721,11 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     # Ensure thumbnails directory exists
     Path(f"{media_folder}/thumbnails").mkdir(parents=True, exist_ok=True)
 
+    resolved_media_folder = os.path.realpath(media_folder)
+
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := _fetch_row_safely(content_cursor)) is not None:
-            _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files,
+            _process_single_media(data, content, resolved_media_folder, mime, separate_media, fix_dot_files,
                                   embed_exif, rename_media, timezone_offset)
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
@@ -882,7 +884,7 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
     """Process a single media file."""
-    file_path = sanitize_path_join(os.path.realpath(media_folder), content['file_path'])
+    file_path = sanitize_path_join(media_folder, content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"])
     # Copy the text data to caption if it is missing. This is done for
