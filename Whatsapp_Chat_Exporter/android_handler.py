@@ -999,7 +999,7 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_m
                     INNER JOIN jid jid_global
                         ON jid_global._id = chat.jid_row_id
                     LEFT JOIN jid jid_group
-                        ON jid_group._id = message.sender_jid_row_id
+                        ON jid_group._id = messages.remote_resource
                     {get_jid_map_join(jid_map_exists)}
              WHERE 1=1
                 {empty_filter}
