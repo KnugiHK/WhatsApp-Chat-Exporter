@@ -8,7 +8,7 @@ import getpass
 from sys import exit, platform as osname
 import sys
 from tqdm import tqdm
-from Whatsapp_Chat_Exporter.utility import WhatsAppIdentifier, convert_time_unit
+from Whatsapp_Chat_Exporter.utility import WhatsAppIdentifier, convert_time_unit, sanitize_path_join
 from Whatsapp_Chat_Exporter.bplist import BPListReader
 try:
     from iphone_backup_decrypt import EncryptedBackup, RelativePath
@@ -225,13 +225,19 @@ class BackupExtractor:
             )
             if not os.path.isdir(_wts_id):
                 os.mkdir(_wts_id)
+            resolved_base_dir = os.path.realpath(_wts_id)
 
             with tqdm(total=total_row_number, desc="Extracting WhatsApp files", unit="file", leave=False) as pbar:
                 while (row := c.fetchone()) is not None:
                     if not row["relativePath"]:  # Skip empty relative paths
                         continue
 
-                    destination = os.path.join(_wts_id, row["relativePath"])
+                    destination = sanitize_path_join(resolved_base_dir, row["relativePath"])
+                    if destination is None:
+                        logging.warning(
+                            f"Skipping file with invalid path: {row['relativePath']}")
+                        pbar.update(1)
+                        continue
                     hashes = row["fileID"]
                     folder = hashes[:2]
                     flags = row["flags"]

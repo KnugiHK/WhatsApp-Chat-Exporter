@@ -176,6 +176,29 @@ class TestDetermineDay:
         timestamp2 = 1704067200  # January 1, 2024 00:00:00 GMT
         assert determine_day(timestamp1, timestamp2) == datetime(2024, 1, 1).date()
 
+    @pytest.mark.parametrize("last, current", [
+        # Millisecond-scale values are out of fromtimestamp's range everywhere
+        (1678886400, 1678886400000),
+        (1678886400000, 1678886400),
+    ])
+    def test_out_of_range_timestamps_show_no_separator(self, last, current):
+        assert determine_day(last, current) is None
+
+    def test_epoch_timestamp_starts_a_new_day(self):
+        # The clamp used for iOS placeholder rows (#19/#75) renders as the Unix epoch.
+        assert determine_day(0, 1678886400) == datetime.fromtimestamp(1678886400).date()
+
+    @pytest.mark.parametrize("last, current", [
+        (1678886400, -2064145),  # #19: APPLE_TIME + ZMESSAGEDATE for a placeholder row
+        (-2064145, 1678886400),
+        (-2064145, -2064145),
+    ])
+    def test_negative_timestamps_show_no_separator_on_windows(self, last, current):
+        # On Windows, datetime.fromtimestamp raises OSError 22 for negative values.
+        with patch("Whatsapp_Chat_Exporter.utility.datetime") as mock_datetime:
+            mock_datetime.fromtimestamp.side_effect = OSError(22, "Invalid argument")
+            assert determine_day(last, current) is None
+
 
 class TestGetFileName:
     def test_valid_contact_phone_number_no_chat_name(self):

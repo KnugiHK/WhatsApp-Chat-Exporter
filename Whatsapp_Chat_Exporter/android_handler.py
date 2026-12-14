@@ -11,7 +11,6 @@ from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from contextlib import closing
 from base64 import b64decode, b64encode
-from datetime import datetime
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_join
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
@@ -21,7 +20,7 @@ from Whatsapp_Chat_Exporter.utility import (
     convert_time_unit,
     get_jid_map_selection,
 )
-from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files
+from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp, sanitize_path_join
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -717,7 +716,6 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         content_cursor = _get_media_cursor_new(
             c, filter_empty, filter_date, filter_chat)
 
-    content = content_cursor.fetchone()
     mime = MimeTypes()
 
     # Ensure thumbnails directory exists
@@ -884,7 +882,7 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
     """Process a single media file."""
-    file_path = f"{media_folder}/{content['file_path']}"
+    file_path = sanitize_path_join(os.path.realpath(media_folder), content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"])
     # Copy the text data to caption if it is missing. This is done for
@@ -934,7 +932,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if separate_media:
             chat_display_name = safe_name(current_chat.name or message.sender
                                           or content["key_remote_jid"].split('@')[0])
-            current_filename = file_path.split("/")[-1]
+            current_filename = os.path.basename(file_path)
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
             Path(new_folder).mkdir(parents=True, exist_ok=True)
@@ -957,7 +955,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             )
         else:
             final_path = file_path
-        message.data = final_path
+        message.data = _media_path_for_html(media_folder, final_path)
         message.file_name = title or os.path.basename(final_path)
         message.file_size = os.path.getsize(final_path)
         message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
@@ -975,7 +973,16 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if not os.path.isfile(thumb_path):
             with open(thumb_path, "wb") as f:
                 f.write(content["thumbnail"])
-        message.thumb = thumb_path
+        message.thumb = _media_path_for_html(media_folder, thumb_path)
+
+
+def _media_path_for_html(media_folder, file_path):
+    """Keep relative media paths relative; encode absolute paths as file URLs."""
+    if os.path.isabs(media_folder):
+        return Path(file_path).as_uri()
+    if os.path.isabs(file_path):
+        file_path = os.path.relpath(file_path)
+    return Path(file_path).as_posix()
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
@@ -983,12 +990,14 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
     c = db.cursor()
     try:
         rows = _execute_vcard_query_modern(
-            c, filter_date, filter_chat, filter_empty)
+            c, filter_date, filter_chat, filter_empty,
+            data.get_system("jid_map_exists"))
     except sqlite3.OperationalError as e:
         logging.debug(
             f'Got sql error "{e}" in _execute_vcard_query_modern trying fallback.\n')
         rows = _execute_vcard_query_legacy(
-            c, filter_date, filter_chat, filter_empty)
+            c, filter_date, filter_chat, filter_empty,
+            data.get_system("jid_map_exists"))
 
     total_row_number = len(rows)
 
@@ -1005,8 +1014,31 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
         f"Processed {total_row_number} vCards in {convert_time_unit(total_time)}")
 
 
-def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
-    """Execute vCard query for modern WhatsApp database schema."""
+def _determine_vcard_table(cursor, modern):
+    """Determine the vCard table name based on the schema version."""
+    cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('message_vcard', 'messages_vcards')"
+    )
+    existing = {row[0] for row in cursor.fetchall()}
+
+    if not existing:
+        raise ValueError("No vCard table found in the database.")
+    if len(existing) == 1:
+        return next(iter(existing))
+
+    preferred = "message_vcard" if modern else "messages_vcards"
+    fallback = "messages_vcards" if modern else "message_vcard"
+
+    cursor.execute(f"SELECT COUNT(*) FROM {preferred}")
+    if cursor.fetchone()[0] > 0:
+        return preferred
+
+    return fallback
+
+
+def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
+    """Execute vCard query for legacy WhatsApp database schema."""
 
     # Build the filter conditions
     date_filter = f'AND messages.timestamp {filter_date}' if filter_date is not None else ''
@@ -1017,28 +1049,25 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid", "android")
 
+    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    vcard_table = _determine_vcard_table(c, modern=False)
     query = f"""SELECT message_row_id,
-                    COALESCE(lid_global.raw_string, jid.raw_string) as key_remote_jid,
+                    {remote_jid_selection} as key_remote_jid,
                     vcard,
                     messages.media_name,
-                    COALESCE(lid_group.raw_string, jid_group.raw_string) as group_sender_jid
-                FROM messages_vcards
+                    {group_sender_selection} as group_sender_jid
+                FROM {vcard_table}
                     INNER JOIN messages
-                        ON messages_vcards.message_row_id = messages._id
+                        ON {vcard_table}.message_row_id = messages._id
                     INNER JOIN jid
                         ON messages.key_remote_jid = jid.raw_string
                     LEFT JOIN chat
                         ON chat.jid_row_id = jid._id
+                    INNER JOIN jid jid_global
+                        ON jid_global._id = chat.jid_row_id
                     LEFT JOIN jid jid_group
-                        ON jid_group._id = message.sender_jid_row_id
-                    LEFT JOIN jid_map as jid_map_global
-                        ON chat.jid_row_id = jid_map_global.lid_row_id
-                    LEFT JOIN jid lid_global
-                        ON jid_map_global.jid_row_id = lid_global._id
-                    LEFT JOIN jid_map as jid_map_group
-                        ON message.sender_jid_row_id = jid_map_group.lid_row_id
-                    LEFT JOIN jid lid_group
-                        ON jid_map_group.jid_row_id = lid_group._id
+                        ON jid_group._id = messages.remote_resource
+                    {get_jid_map_join(jid_map_exists)}
              WHERE 1=1
                 {empty_filter}
                 {date_filter}
@@ -1049,8 +1078,12 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
     return c.fetchall()
 
 
-def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
-    """Execute vCard query for legacy WhatsApp database schema."""
+def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
+    """Execute vCard query for modern WhatsApp database schema."""
+
+    c.execute("SELECT 1 FROM message WHERE chat_row_id != -1 LIMIT 1")
+    if c.fetchone() is None:
+        raise sqlite3.OperationalError("message table is empty")
 
     # Build the filter conditions
     chat_filter_include = get_chat_condition(
@@ -1061,19 +1094,25 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "broadcast")
 
+    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    vcard_table = _determine_vcard_table(c, modern=True)
     query = f"""SELECT message_row_id,
-                jid.raw_string as key_remote_jid,
+                {remote_jid_selection} as key_remote_jid,
                 vcard,
-                message.text_data as media_name
-             FROM message_vcard
+                message.text_data as media_name,
+                {group_sender_selection} as group_sender_jid
+             FROM {vcard_table}
                 INNER JOIN message
-                    ON message_vcard.message_row_id = message._id
+                    ON {vcard_table}.message_row_id = message._id
                 LEFT JOIN chat
                     ON chat._id = message.chat_row_id
                 INNER JOIN jid
                     ON jid._id = chat.jid_row_id
+                INNER JOIN jid jid_global
+                    ON jid_global._id = chat.jid_row_id
                 LEFT JOIN jid jid_group
                     ON jid_group._id = message.sender_jid_row_id
+                {get_jid_map_join(jid_map_exists)}
             WHERE 1=1
                 {empty_filter}
                 {date_filter}
@@ -1084,23 +1123,52 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
     return c.fetchall()
 
 
+def _get_vcard_file_path(path: str, file_name: str, vcard: bytes):
+    """Return a path for this vCard that no different vCard already uses.
+
+    vCard files are named after the contact's display name, so two different
+    cards called e.g. "Alice" would otherwise share one file. An identical
+    card reuses its existing file.
+    """
+    candidate = os.path.join(path, f"{file_name}.vcf")
+    counter = 1
+    while os.path.isfile(candidate):
+        # Compare bytes: vCards use CRLF, which text mode would translate
+        with open(candidate, "rb") as f:
+            if f.read() == vcard:
+                break
+        candidate = os.path.join(path, f"{file_name}_{counter}.vcf")
+        counter += 1
+    return candidate
+
+
 def _process_vcard_row(row, path, data):
     """Process a single vCard row and save to file."""
     media_name = row["media_name"] if row["media_name"] is not None else "Undefined vCard File"
     file_name = "".join(x for x in media_name if x.isalnum())
     file_name = file_name.encode('utf-8')[:230].decode('utf-8', 'ignore')
-    file_path = os.path.join(path, f"{file_name}.vcf")
+    vcard_content = row["vcard"].encode('utf-8')
+    file_path = _get_vcard_file_path(path, file_name, vcard_content)
 
     if not os.path.isfile(file_path):
-        with open(file_path, "w", encoding="utf-8") as f:
-            f.write(row["vcard"])
+        with open(file_path, "wb") as f:
+            f.write(vcard_content)
 
-    message = data.get_chat(row["key_remote_jid"]).get_message(
-        row["message_row_id"])
-    message.data = (
-        Markup("This media include the following vCard file(s):<br>")
-        + Markup(f'<a href="{escape(file_path)}">{escape(media_name)}</a>')
-    )
+    chat = data.get_chat(row["key_remote_jid"])
+    message = chat.get_message(row["message_row_id"]) if chat is not None else None
+    if message is None:
+        logging.warning(
+            f"vCard skipped, message {row['message_row_id']} in chat {row['key_remote_jid']} not found")
+        return
+    link = Markup(f'<a href="{escape(file_path)}">{escape(media_name)}</a>')
+    if message.mime == "text/x-vcard" and message.data:
+        # A message can carry several vCards; list them all
+        message.data = message.data + Markup("<br>") + link
+    else:
+        message.data = (
+            Markup("This media include the following vCard file(s):<br>")
+            + link
+        )
     message.mime = "text/x-vcard"
     message.meta = True
 
@@ -1534,8 +1602,8 @@ def create_txt(data, output):
         else:
             contact = jik.replace('+', '')
 
-        file_name = _get_unique_txt_name(contact, jik, used_names)
-        output_file = os.path.join(output, f"{file_name}.txt")
+        file_name = _get_unique_txt_name(_safe_txt_name(contact, jik), jik, used_names)
+        output_file = sanitize_path_join(os.path.realpath(output), f"{file_name}.txt")
 
         with open(output_file, "w", encoding="utf8") as f:
             for message in chat.values():
@@ -1548,17 +1616,40 @@ def create_txt(data, output):
                 f.write(f"{formatted_message}\n")
 
 
+_TXT_FORBIDDEN = set('\\/:*?"<>|')
+_TXT_RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
+_CLEAN_TABLE = str.maketrans("", "", "".join(_TXT_FORBIDDEN) + "".join(map(chr, range(32))))
+
+
+def _safe_txt_name(name, jik):
+    """Return a file name that every common file system accepts, keeping the chat name readable.
+
+    Characters Windows does not allow in file names (\\ / : * ? " < > | and control characters) are
+    removed, as are the spaces and dots at the end, which Windows drops silently. A device name such
+    as CON gets an underscore, and an empty result falls back to the chat's JID.
+    """
+    clean = (
+        name.translate(_CLEAN_TABLE).strip().rstrip(" .")
+        or jik.translate(_CLEAN_TABLE).strip().rstrip(" .")
+    )
+
+    if clean.split(".")[0].strip().upper() in _TXT_RESERVED:
+        return f"{clean}_"
+
+    return clean
+
+
 def _get_unique_txt_name(contact, jik, used_names):
     """Return a text file name that is not used by another chat."""
     name = contact
     if name.casefold() in used_names:
         clean_jid = ''.join(char for char in jik if char not in r'\/:*?"<>|')
-        name = f"{contact} ({clean_jid})"
+        name = f"{contact}-{clean_jid}"
 
     base_name = name
     counter = 2
     while name.casefold() in used_names:
-        name = f"{base_name} {counter}"
+        name = f"{base_name}-{counter}"
         counter += 1
 
     used_names.add(name.casefold())
@@ -1567,7 +1658,7 @@ def _get_unique_txt_name(contact, jik, used_names):
 
 def _format_message_for_txt(message, contact):
     """Format a message for text output."""
-    date = datetime.fromtimestamp(message.timestamp).date()
+    date = _date_from_timestamp(message.timestamp)
 
     # Determine the sender name
     if message.from_me:
@@ -1575,7 +1666,8 @@ def _format_message_for_txt(message, contact):
     else:
         name = message.sender if message.sender else contact
 
-    prefix = f"[{date} {message.time}] {name}: "
+    date_prefix = f"{date} " if date is not None else ""
+    prefix = f"[{date_prefix}{message.time}] {name}: "
     prefix_length = len(prefix)
 
     # Handle different message types

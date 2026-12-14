@@ -18,6 +18,7 @@ from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
 from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
 from typing import Any
 from enum import StrEnum, IntEnum
+from pathlib import Path
 
 MAX_SIZE = 4 * 1024 * 1024  # Default 4MB
 LARGE_HTML_SIZE = 25 * 1024 * 1024  # Browsers may not display files much larger than this in full
@@ -120,6 +121,19 @@ def readable_to_bytes(size_str: str) -> int:
     return int(float(number) * SIZE_UNITS[unit])
 
 
+def _date_from_timestamp(timestamp: int | float) -> date | None:
+    """System-local date for a timestamp, or None when the platform cannot render it.
+
+    TODO Note: once the tree is no longer frozen, prefer re-expressing this and the
+    media_timestamp epoch fallback on top of one shared safe_fromtimestamp
+    primitive instead of separate per-module guards.
+    """
+    try:
+        return datetime.fromtimestamp(timestamp).date()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
 def determine_day(last: int, current: int) -> date | None:
     """Determines if the day has changed between two timestamps. Exposed to Jinja's environment.
 
@@ -128,14 +142,18 @@ def determine_day(last: int, current: int) -> date | None:
         current: The timestamp of the current message.
 
     Returns:
-        The date of the current message if it's a different day than the last message, otherwise None.
+        The date of the current message if it's a different day than the last message,
+        otherwise None. Also None when either timestamp cannot be rendered as a date,
+        in which case no separator is shown.
+    
+    Notes:
+        TODO: The current behavior fix the crash but may not be canonical to WhatsApp.
     """
-    _last = datetime.fromtimestamp(last).date()
-    _current = datetime.fromtimestamp(current).date()
-    if _last == _current:
+    _last = _date_from_timestamp(last)
+    _current = _date_from_timestamp(current)
+    if _last is None or _current is None or _last == _current:
         return None
-    else:
-        return _current
+    return _current
 
 
 def check_update(include_beta: bool = False) -> int:
@@ -259,7 +277,7 @@ def import_from_json(json_file: str, data: ChatCollection):
         json_file: The path to the JSON file.
         data: The dictionary to store the imported chat data.
     """
-    with open(json_file) as f:
+    with open(json_file, encoding="utf-8") as f:
         temp_data = json.loads(f.read())
     total_row_number = len(tuple(temp_data.keys()))
     with tqdm(total=total_row_number, desc="Importing chats from JSON", unit="chat", leave=False) as pbar:
@@ -327,7 +345,7 @@ class IncrementalMerger:
         Returns:
             Loaded JSON data.
         """
-        with open(file_path) as file:
+        with open(file_path, encoding="utf-8") as file:
             return json.load(file)
 
     def _parse_chats_from_json(self, data: dict[str, Any]) -> dict[str, Any]:
@@ -388,7 +406,7 @@ class IncrementalMerger:
             target_path: Path to target file.
             merged_data: Merged JSON data.
         """
-        with open(target_path, 'w') as merged_file:
+        with open(target_path, 'w', encoding="utf-8") as merged_file:
             json.dump(
                 merged_data,
                 merged_file,
@@ -632,6 +650,44 @@ def get_chat_condition(
 
     combined_conditions = "".join(conditions)
     return f"AND ({combined_conditions})"
+
+
+def sanitize_path_join(resolved_base: str, raw_path: str) -> str | None:
+    if not raw_path or "\x00" in raw_path:
+        return None
+
+    clean = os.path.splitdrive(raw_path)[1].replace("\\", "/").lstrip("/")
+    parts = [p for p in clean.split("/") if p not in ("", ".", "..")]
+
+    if parts and parts[0].startswith("~"):
+        parts[0] = parts[0].lstrip("~")
+        if not parts[0]:
+            parts.pop(0)
+
+    if not parts:
+        return None
+
+    # Strip Windows Alternate Data Streams (e.g., file.txt::$DATA -> file.txt)
+    parts[-1] = parts[-1].split(":")[0]
+    if not parts[-1]:
+        return None
+
+    safe_rel_path = os.path.join(*parts)
+
+    try:
+        destination = os.path.realpath(os.path.join(resolved_base, safe_rel_path))
+    except OSError:
+        return None
+
+    # Prevents returning resolved_base itself if a symlink inside points to the root
+    if destination == resolved_base:
+        return None
+
+    # Ensure the destination is within the resolved base directory
+    if os.path.commonpath([resolved_base, destination]) != resolved_base:
+        return None
+
+    return destination
 
 
 # Android Specific
