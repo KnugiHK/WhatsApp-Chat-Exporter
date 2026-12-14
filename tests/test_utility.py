@@ -279,7 +279,9 @@ class TestGetStatusLocation:
 
         assert result == os.path.join(offline_static, "w3.css")
         mock_mkdir.assert_called_once_with(os.path.join(output_folder, offline_static))
-        mock_urlopen.assert_called_once_with("https://www.w3schools.com/w3css/4/w3.css")
+        request = mock_urlopen.call_args.args[0]
+        assert request.full_url == "https://www.w3schools.com/w3css/4/w3.css"
+        assert request.get_header("User-agent").startswith("WhatsApp-Chat-Exporter")
         mock_open_file.assert_called_once_with(os.path.join(output_folder, offline_static, "w3.css"), "wb")
         mock_open_file().write.assert_called_once_with(b'W3.CSS Content')
 
@@ -312,9 +314,12 @@ class TestGetTailwindLocation:
 
         assert result == os.path.join(offline_static, "tailwindcss.js")
         mock_mkdir.assert_called_once_with(os.path.join(output_folder, offline_static))
-        mock_urlopen.assert_called_once_with(
+        mock_urlopen.assert_called_once()
+        request = mock_urlopen.call_args.args[0]
+        assert request.full_url == (
             "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
         )
+        assert request.get_header("User-agent").startswith("WhatsApp-Chat-Exporter")
         mock_open_file.assert_called_once_with(
             os.path.join(output_folder, offline_static, "tailwindcss.js"), "wb"
         )
@@ -343,7 +348,8 @@ class TestGetTailwindLocation:
 
         assert isinstance(result, Markup)
         assert result == f"<script>{content.decode('utf-8')}</script>"
-        mock_urlopen.assert_called_once_with(utility._TAILWIND_URL)
+        mock_urlopen.assert_called_once()
+        assert mock_urlopen.call_args.args[0].full_url == utility._TAILWIND_URL
 
     @patch('os.path.isdir')
     @patch('os.path.isfile')
