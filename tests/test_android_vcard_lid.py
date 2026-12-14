@@ -106,3 +106,93 @@ def test_database_without_jid_map_unchanged(tmp_path):
     _run(db, data, tmp_path)
     for jid, message_id in (("11111111111111@lid", 100), (OTHER_PN_JID, 101), (UNMAPPED_LID, 102)):
         assert data.get_chat(jid).get_message(message_id).mime == "text/x-vcard"
+
+
+LEGACY_SCHEMA = """
+CREATE TABLE messages (_id INTEGER PRIMARY KEY, key_remote_jid TEXT, media_name TEXT,
+                       timestamp INTEGER, needs_push INTEGER DEFAULT 0, remote_resource TEXT);
+CREATE TABLE messages_vcards (message_row_id INTEGER, vcard TEXT);
+"""
+
+
+def _dual_schema_db(*, populate_modern_messages, modern_sentinel_only=False, vcard_table="messages_vcards"):
+    """Build a DB containing both modern (message/message_vcard) and legacy (messages/messages_vcards) tables."""
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript(SCHEMA)
+    db.executescript(LEGACY_SCHEMA)
+
+    db.execute("INSERT INTO jid VALUES (?, ?)", (1, OTHER_PN_JID))
+    db.execute("INSERT INTO chat (_id, jid_row_id) VALUES (?, ?)", (10, 1))
+
+    if populate_modern_messages:
+        db.execute(
+            "INSERT INTO message (_id, chat_row_id, text_data, timestamp) VALUES (?, ?, ?, ?)",
+            (200, 10, "Modern card", 1700000000000),
+        )
+    elif modern_sentinel_only:
+        db.execute(
+            "INSERT INTO message (_id, chat_row_id, text_data, timestamp) VALUES (?, ?, ?, ?)",
+            (1, -1, None, 0),
+        )
+
+    db.execute(
+        "INSERT INTO messages (_id, key_remote_jid, media_name, timestamp) VALUES (?, ?, ?, ?)",
+        (200, OTHER_PN_JID, "Legacy card", 1700000000000),
+    )
+
+    if vcard_table is not None:
+        db.execute(f"INSERT INTO {vcard_table} VALUES (?, ?)", (200, VCARD))
+
+    return db
+
+
+def test_empty_message_table_falls_back_to_legacy_query(tmp_path):
+    db = _dual_schema_db(populate_modern_messages=False, vcard_table="messages_vcards")
+    data = _collection(False, [(OTHER_PN_JID, 200)])
+    _run(db, data, tmp_path)
+    message = data.get_chat(OTHER_PN_JID).get_message(200)
+    assert message.mime == "text/x-vcard"
+    assert message.meta is True
+
+
+def test_sentinel_only_message_table_falls_back_to_legacy_query(tmp_path):
+    db = _dual_schema_db(
+        populate_modern_messages=False,
+        modern_sentinel_only=True,
+        vcard_table="messages_vcards",
+    )
+    data = _collection(False, [(OTHER_PN_JID, 200)])
+    _run(db, data, tmp_path)
+    assert data.get_chat(OTHER_PN_JID).get_message(200).mime == "text/x-vcard"
+
+
+def test_modern_query_falls_back_to_populated_messages_vcards_table(tmp_path):
+    # Modern `message` table is populated, but vCards live in `messages_vcards` while `message_vcard` is empty.
+    db = _dual_schema_db(populate_modern_messages=True, vcard_table="messages_vcards")
+    data = _collection(False, [(OTHER_PN_JID, 200)])
+    _run(db, data, tmp_path)
+    assert data.get_chat(OTHER_PN_JID).get_message(200).mime == "text/x-vcard"
+
+
+def test_legacy_query_falls_back_to_populated_message_vcard_table(tmp_path):
+    # Legacy `messages` table is used (modern `message` is empty), but vCards live in `message_vcard`.
+    db = _dual_schema_db(populate_modern_messages=False, vcard_table="message_vcard")
+    data = _collection(False, [(OTHER_PN_JID, 200)])
+    _run(db, data, tmp_path)
+    assert data.get_chat(OTHER_PN_JID).get_message(200).mime == "text/x-vcard"
+
+
+def test_missing_vcard_tables_raises_value_error(tmp_path):
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY, raw_string TEXT);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, hidden INTEGER DEFAULT 0);
+        CREATE TABLE message (_id INTEGER PRIMARY KEY, chat_row_id INTEGER, sender_jid_row_id INTEGER,
+                              text_data TEXT, timestamp INTEGER, broadcast INTEGER DEFAULT 0);
+    """)
+    db.execute("INSERT INTO message (_id, chat_row_id, text_data, timestamp) VALUES (1, 10, 'x', 1700000000000)")
+    data = _collection(False, [(OTHER_PN_JID, 1)])
+    with pytest.raises(ValueError, match="No vCard table found"):
+        _run(db, data, tmp_path)
