@@ -948,7 +948,8 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
     c = db.cursor()
     try:
         rows = _execute_vcard_query_modern(
-            c, filter_date, filter_chat, filter_empty)
+            c, filter_date, filter_chat, filter_empty,
+            data.get_system("jid_map_exists"))
     except sqlite3.OperationalError as e:
         logging.debug(
             f'Got sql error "{e}" in _execute_vcard_query_modern trying fallback.\n')
