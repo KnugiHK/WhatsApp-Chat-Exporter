@@ -112,3 +112,12 @@ def test_missing_document_has_no_size(media_folder):
     message, _ = _process(media_folder, DOCUMENT, "Old invoice.pdf",
                           "Media/WhatsApp Documents/gone.pdf", "application/pdf")
     assert message.file_size is None and message.file_type is None
+
+
+def test_document_link_with_absolute_media_folder_is_a_file_url(media_folder, tmp_path):
+    # With an absolute -m, message.data is a file: URL (f56f9ea); the link must not prefix it with "./"
+    _, chat = _process(media_folder, DOCUMENT, "Lease", "Media/WhatsApp Documents/contract.pdf", "application/pdf")
+    page = _render(tmp_path, chat)
+    expected = (media_folder / "Media" / "WhatsApp Documents" / "contract.pdf").as_uri()
+    assert f'<a href="{expected}"' in page
+    assert 'href="./file:' not in page
