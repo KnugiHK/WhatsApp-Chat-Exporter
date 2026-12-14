@@ -78,3 +78,30 @@ def test_message_with_several_vcards_links_all_of_them(tmp_path):
 
     message = str(data.get_chat("123@s.whatsapp.net").get_message(1).data)
     assert "Alice.vcf" in message and "Bob.vcf" in message
+
+
+def test_message_with_several_vcards_links_all_of_them(tmp_path):
+    data = _Data({"123@s.whatsapp.net": _Chat([1])})
+
+    android_handler._process_vcard_row(_row(1, "BEGIN:VCARD a", "Alice"), str(tmp_path), data)
+    android_handler._process_vcard_row(_row(1, "BEGIN:VCARD b", "Bob"), str(tmp_path), data)
+
+    message = str(data.get_chat("123@s.whatsapp.net").get_message(1).data)
+    assert message.startswith("This media include the following vCard file(s):<br>")
+    assert "Alice.vcf" in message and "Bob.vcf" in message
+    assert message.count("<br>") == 2
+
+
+def test_preexisting_vcard_data_preserves_content_and_appends_link(tmp_path):
+    chat = _Chat([1])
+    msg = chat.get_message(1)
+    msg.mime = "text/x-vcard"
+    msg.data = "Existing contact text"
+    data = _Data({"123@s.whatsapp.net": chat})
+
+    android_handler._process_vcard_row(_row(1, "BEGIN:VCARD a", "Alice"), str(tmp_path), data)
+
+    result = str(msg.data)
+    assert result.startswith("Existing contact text<br>")
+    assert "Alice.vcf" in result
+    assert "This media include the following vCard file(s):" not in result
