@@ -972,12 +972,14 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
     c = db.cursor()
     try:
         rows = _execute_vcard_query_modern(
-            c, filter_date, filter_chat, filter_empty)
+            c, filter_date, filter_chat, filter_empty,
+            data.get_system("jid_map_exists"))
     except sqlite3.OperationalError as e:
         logging.debug(
             f'Got sql error "{e}" in _execute_vcard_query_modern trying fallback.\n')
         rows = _execute_vcard_query_legacy(
-            c, filter_date, filter_chat, filter_empty)
+            c, filter_date, filter_chat, filter_empty,
+            data.get_system("jid_map_exists"))
 
     total_row_number = len(rows)
 
@@ -994,8 +996,31 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
         f"Processed {total_row_number} vCards in {convert_time_unit(total_time)}")
 
 
-def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
-    """Execute vCard query for modern WhatsApp database schema."""
+def _determine_vcard_table(cursor, modern):
+    """Determine the vCard table name based on the schema version."""
+    cursor.execute(
+        "SELECT name FROM sqlite_master WHERE type='table' "
+        "AND name IN ('message_vcard', 'messages_vcards')"
+    )
+    existing = {row[0] for row in cursor.fetchall()}
+
+    if not existing:
+        raise ValueError("No vCard table found in the database.")
+    if len(existing) == 1:
+        return next(iter(existing))
+
+    preferred = "message_vcard" if modern else "messages_vcards"
+    fallback = "messages_vcards" if modern else "message_vcard"
+
+    cursor.execute(f"SELECT COUNT(*) FROM {preferred}")
+    if cursor.fetchone()[0] > 0:
+        return preferred
+
+    return fallback
+
+
+def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
+    """Execute vCard query for legacy WhatsApp database schema."""
 
     # Build the filter conditions
     date_filter = f'AND messages.timestamp {filter_date}' if filter_date is not None else ''
@@ -1006,28 +1031,25 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid", "android")
 
+    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    vcard_table = _determine_vcard_table(c, modern=False)
     query = f"""SELECT message_row_id,
-                    COALESCE(lid_global.raw_string, jid.raw_string) as key_remote_jid,
+                    {remote_jid_selection} as key_remote_jid,
                     vcard,
                     messages.media_name,
-                    COALESCE(lid_group.raw_string, jid_group.raw_string) as group_sender_jid
-                FROM messages_vcards
+                    {group_sender_selection} as group_sender_jid
+                FROM {vcard_table}
                     INNER JOIN messages
-                        ON messages_vcards.message_row_id = messages._id
+                        ON {vcard_table}.message_row_id = messages._id
                     INNER JOIN jid
                         ON messages.key_remote_jid = jid.raw_string
                     LEFT JOIN chat
                         ON chat.jid_row_id = jid._id
+                    INNER JOIN jid jid_global
+                        ON jid_global._id = chat.jid_row_id
                     LEFT JOIN jid jid_group
-                        ON jid_group._id = message.sender_jid_row_id
-                    LEFT JOIN jid_map as jid_map_global
-                        ON chat.jid_row_id = jid_map_global.lid_row_id
-                    LEFT JOIN jid lid_global
-                        ON jid_map_global.jid_row_id = lid_global._id
-                    LEFT JOIN jid_map as jid_map_group
-                        ON message.sender_jid_row_id = jid_map_group.lid_row_id
-                    LEFT JOIN jid lid_group
-                        ON jid_map_group.jid_row_id = lid_group._id
+                        ON jid_group._id = messages.remote_resource
+                    {get_jid_map_join(jid_map_exists)}
              WHERE 1=1
                 {empty_filter}
                 {date_filter}
@@ -1038,8 +1060,12 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty):
     return c.fetchall()
 
 
-def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
-    """Execute vCard query for legacy WhatsApp database schema."""
+def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_map_exists=False):
+    """Execute vCard query for modern WhatsApp database schema."""
+
+    c.execute("SELECT 1 FROM message WHERE chat_row_id != -1 LIMIT 1")
+    if c.fetchone() is None:
+        raise sqlite3.OperationalError("message table is empty")
 
     # Build the filter conditions
     chat_filter_include = get_chat_condition(
@@ -1050,19 +1076,25 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty):
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "broadcast")
 
+    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    vcard_table = _determine_vcard_table(c, modern=True)
     query = f"""SELECT message_row_id,
-                jid.raw_string as key_remote_jid,
+                {remote_jid_selection} as key_remote_jid,
                 vcard,
-                message.text_data as media_name
-             FROM message_vcard
+                message.text_data as media_name,
+                {group_sender_selection} as group_sender_jid
+             FROM {vcard_table}
                 INNER JOIN message
-                    ON message_vcard.message_row_id = message._id
+                    ON {vcard_table}.message_row_id = message._id
                 LEFT JOIN chat
                     ON chat._id = message.chat_row_id
                 INNER JOIN jid
                     ON jid._id = chat.jid_row_id
+                INNER JOIN jid jid_global
+                    ON jid_global._id = chat.jid_row_id
                 LEFT JOIN jid jid_group
                     ON jid_group._id = message.sender_jid_row_id
+                {get_jid_map_join(jid_map_exists)}
             WHERE 1=1
                 {empty_filter}
                 {date_filter}
@@ -1104,8 +1136,12 @@ def _process_vcard_row(row, path, data):
         with open(file_path, "wb") as f:
             f.write(vcard_content)
 
-    message = data.get_chat(row["key_remote_jid"]).get_message(
-        row["message_row_id"])
+    chat = data.get_chat(row["key_remote_jid"])
+    message = chat.get_message(row["message_row_id"]) if chat is not None else None
+    if message is None:
+        logging.warning(
+            f"vCard skipped, message {row['message_row_id']} in chat {row['key_remote_jid']} not found")
+        return
     link = Markup(f'<a href="{escape(file_path)}">{escape(media_name)}</a>')
     if message.mime == "text/x-vcard" and message.data:
         # A message can carry several vCards; list them all
