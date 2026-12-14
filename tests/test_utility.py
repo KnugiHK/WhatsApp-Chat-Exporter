@@ -592,3 +592,77 @@ def test_no_warning_without_large_html_files(tmp_path, caplog):
     with caplog.at_level(logging.WARNING):
         warn_about_large_html_files(str(tmp_path))
     assert caplog.text == ""
+
+
+class TestSanitizePathJoin:
+    def test_valid_paths(self, tmp_path):
+        base = os.path.abspath(str(tmp_path))
+
+        assert sanitize_path_join(base, "file.txt") == os.path.join(base, "file.txt")
+        assert sanitize_path_join(base, "subdir/file.txt") == os.path.join(base, "subdir", "file.txt")
+        assert sanitize_path_join(base, "a/b/c/deep_file.json") == os.path.join(base, "a", "b", "c", "deep_file.json")
+        assert sanitize_path_join(base, "/leading/slash.txt") == os.path.join(base, "leading", "slash.txt")
+        assert sanitize_path_join(base, "///multiple//slashes///file.txt") == os.path.join(base, "multiple", "slashes", "file.txt")
+        assert sanitize_path_join(base, r"windows\backslash\path.txt") == os.path.join(base, "windows", "backslash", "path.txt")
+        assert sanitize_path_join(base, "mixed/slashes\\file.txt") == os.path.join(base, "mixed", "slashes", "file.txt")
+        assert sanitize_path_join(base, "./current/dir/file.txt") == os.path.join(base, "current", "dir", "file.txt")
+        assert sanitize_path_join(base, "~user/profile.png") == os.path.join(base, "user", "profile.png")
+        assert sanitize_path_join(base, "~/home/file.txt") == os.path.join(base, "home", "file.txt")
+        assert sanitize_path_join(base, "~~double_tilde/file.txt") == os.path.join(base, "double_tilde", "file.txt")
+        assert sanitize_path_join(base, "file with spaces.txt") == os.path.join(base, "file with spaces.txt")
+        assert sanitize_path_join(base, "unicode_文件_🚀.txt") == os.path.join(base, "unicode_文件_🚀.txt")
+        assert sanitize_path_join(base, r"\\server\share\file.txt") == os.path.join(base, "server", "share", "file.txt")
+
+    def test_traversal_stripped(self, tmp_path):
+        base = os.path.abspath(str(tmp_path))
+
+        assert sanitize_path_join(base, "../outside.txt") == os.path.join(base, "outside.txt")
+        assert sanitize_path_join(base, "../../etc/passwd") == os.path.join(base, "etc", "passwd")
+        assert sanitize_path_join(base, "subdir/../../escape.txt") == os.path.join(base, "subdir", "escape.txt")
+        assert sanitize_path_join(base, r"..\..\windows\system32") == os.path.join(base, "windows", "system32")
+
+    def test_windows_ads_and_drives(self, tmp_path):
+        base = os.path.abspath(str(tmp_path))
+
+        # Alternate Data Streams
+        assert sanitize_path_join(base, "file.txt::$DATA") == os.path.join(base, "file.txt")
+        assert sanitize_path_join(base, "dir/secret.txt:Zone.Identifier") == os.path.join(base, "dir", "secret.txt")
+        assert sanitize_path_join(base, "file.txt:stream1:stream2") == os.path.join(base, "file.txt")
+
+        # Drive letters (now works cross-platform)
+        assert sanitize_path_join(base, r"C:\Windows\System32\cmd.exe") == os.path.join(base, "Windows", "System32", "cmd.exe")
+        assert sanitize_path_join(base, "D:relative.txt") == os.path.join(base, "relative.txt")
+
+        # Combined drive letter + ADS
+        assert sanitize_path_join(base, "C:file.txt::$DATA") == os.path.join(base, "file.txt")
+        assert sanitize_path_join(base, r"C:\dir\file.txt::$DATA") == os.path.join(base, "dir", "file.txt")
+
+    def test_invalid_paths(self, tmp_path):
+        base = os.path.abspath(str(tmp_path))
+
+        assert sanitize_path_join(base, "") is None
+        assert sanitize_path_join(base, "/") is None
+        assert sanitize_path_join(base, "///") is None
+        assert sanitize_path_join(base, "\\") is None
+        assert sanitize_path_join(base, ".") is None
+        assert sanitize_path_join(base, "..") is None
+        assert sanitize_path_join(base, "../..") is None
+        assert sanitize_path_join(base, "./../.") is None
+        assert sanitize_path_join(base, "~") is None
+        assert sanitize_path_join(base, "~~~") is None
+        assert sanitize_path_join(base, "~/") is None
+        assert sanitize_path_join(base, "C:") is None
+        assert sanitize_path_join(base, "C:/") is None
+        assert sanitize_path_join(base, "::$DATA") is None
+        assert sanitize_path_join(base, "C:::$DATA") is None
+        assert sanitize_path_join(base, "dir/::$DATA") is None
+        assert sanitize_path_join(base, "file\x00.txt") is None
+        assert sanitize_path_join(base, "\x00") is None
+        assert sanitize_path_join(base, "dir/\x00/file.txt") is None
+
+    def test_base_trailing_slash(self, tmp_path):
+        base = os.path.abspath(str(tmp_path))
+        base_with_slash = base + os.sep
+
+        assert sanitize_path_join(base_with_slash, "subdir/file.txt") == os.path.join(base, "subdir", "file.txt")
+
