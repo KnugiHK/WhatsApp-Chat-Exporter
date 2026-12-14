@@ -676,12 +676,13 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
 
 def _resolve_vcard_path(path: str, base_name: str, vcard_string: str) -> str:
     """Return a collision-free vCard file path, reusing an identical card on disk."""
+    content = vcard_string.encode("utf-8")
     candidate = os.path.join(path, f"{base_name}.vcf")
     suffix = 2
     while os.path.isfile(candidate):
         try:
-            with open(candidate, "r", encoding="utf-8") as existing_file:
-                if existing_file.read() == vcard_string:
+            with open(candidate, "rb") as existing_file:
+                if existing_file.read() == content:
                     # On case-insensitive filesystems, match the actual filename on disk
                     # so links remain valid if the export is moved to a case-sensitive host.
                     expected_name = os.path.basename(candidate)
@@ -699,8 +700,8 @@ def _resolve_vcard_path(path: str, base_name: str, vcard_string: str) -> str:
             pass
         candidate = os.path.join(path, f"{base_name}_{suffix}.vcf")
         suffix += 1
-    with open(candidate, "w", encoding="utf-8") as f:
-        f.write(vcard_string)
+    with open(candidate, "wb") as f:
+        f.write(content)
     return candidate
 
 

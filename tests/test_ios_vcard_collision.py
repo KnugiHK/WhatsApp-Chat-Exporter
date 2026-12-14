@@ -23,6 +23,10 @@ def _extract_href(markup_val) -> str:
     return m.group(1)
 
 
+def _extract_all_hrefs(markup_val) -> list[str]:
+    return re.findall(r'href="([^"]+)"', str(markup_val))
+
+
 def test_different_contacts_with_colliding_sanitized_names_do_not_overwrite(tmp_path: Path):
     vcard_dir = tmp_path / "vCards"
     vcard_dir.mkdir()
@@ -89,3 +93,81 @@ def test_identical_vcard_with_case_variant_name_reuses_exact_disk_filename(tmp_p
     disk_files = [p.name for p in vcard_dir.iterdir()]
     assert href1 in disk_files
     assert href2 in disk_files
+
+
+def test_identical_crlf_vcard_reuses_its_file(tmp_path: Path):
+    vcard_dir = tmp_path / "vCards"
+    vcard_dir.mkdir()
+    store, msgs = _make_store("123@s.whatsapp.net", [1, 2])
+    card = "BEGIN:VCARD\r\nFN:Alice\r\nEND:VCARD\r\n"
+
+    for mid in (1, 2):
+        process_vcard_item(
+            {
+                "ZVCARDNAME": "Alice",
+                "ZVCARDSTRING": card,
+                "ZCONTACTJID": "123@s.whatsapp.net",
+                "ZMESSAGE": mid,
+            },
+            str(vcard_dir),
+            store,
+        )
+
+    files = list(vcard_dir.glob("*.vcf"))
+    assert [f.name for f in files] == ["Alice.vcf"]
+    assert files[0].read_bytes() == card.encode("utf-8")
+    assert _extract_href(msgs[1].data) == _extract_href(msgs[2].data)
+
+
+def test_message_with_several_vcards_links_all_of_them(tmp_path: Path):
+    vcard_dir = tmp_path / "vCards"
+    vcard_dir.mkdir()
+    store, msgs = _make_store("123@s.whatsapp.net", [1])
+
+    process_vcard_item(
+        {
+            "ZVCARDNAME": "Alice",
+            "ZVCARDSTRING": "BEGIN:VCARD\nFN:Alice\nEND:VCARD",
+            "ZCONTACTJID": "123@s.whatsapp.net",
+            "ZMESSAGE": 1,
+        },
+        str(vcard_dir),
+        store,
+    )
+    process_vcard_item(
+        {
+            "ZVCARDNAME": "Bob",
+            "ZVCARDSTRING": "BEGIN:VCARD\nFN:Bob\nEND:VCARD",
+            "ZCONTACTJID": "123@s.whatsapp.net",
+            "ZMESSAGE": 1,
+        },
+        str(vcard_dir),
+        store,
+    )
+
+    rendered = str(msgs[1].data)
+    hrefs = [Path(h).name for h in _extract_all_hrefs(rendered)]
+    assert rendered.startswith("This media include the following vCard file(s):<br>")
+    assert hrefs == ["Alice.vcf", "Bob.vcf"]
+    assert rendered.count("<br>") == 2
+
+
+def test_missing_vcard_name_falls_back_to_default_filename(tmp_path: Path):
+    vcard_dir = tmp_path / "vCards"
+    vcard_dir.mkdir()
+    store, msgs = _make_store("123@s.whatsapp.net", [1])
+
+    process_vcard_item(
+        {
+            "ZVCARDNAME": None,
+            "ZVCARDSTRING": "BEGIN:VCARD\nFN:Unnamed\nEND:VCARD",
+            "ZCONTACTJID": "123@s.whatsapp.net",
+            "ZMESSAGE": 1,
+        },
+        str(vcard_dir),
+        store,
+    )
+
+    href = Path(_extract_href(msgs[1].data))
+    assert href.exists()
+    assert href.suffix == ".vcf"
