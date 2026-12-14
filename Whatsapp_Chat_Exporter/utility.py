@@ -26,6 +26,23 @@ ROW_SIZE = 0x3D0
 _TAILWIND_URL = "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
 _TAILWIND_SHA512 = "sha512-xCs21RNfgPY1W7cfdGRgRrPeXBUEYMc2sOngj6u7tWum4FtlCIRmFpDBUZ8pJUVeV3rSnPIHeqkhOawpfqM3Dg=="
 
+
+def _download(url: str) -> bytes:
+    """Download url, naming the exporter as the User-Agent.
+
+    Some hosts, such as w3schools, reject Python's default User-Agent with HTTP 403.
+    """
+    import urllib.request
+    from importlib.metadata import PackageNotFoundError, version
+    try:
+        user_agent = f"WhatsApp-Chat-Exporter/{version('whatsapp_chat_exporter')}"
+    except PackageNotFoundError:
+        user_agent = "WhatsApp-Chat-Exporter"
+    request = urllib.request.Request(url, headers={"User-Agent": user_agent})
+    with urllib.request.urlopen(request) as resp:
+        return resp.read()
+
+
 def convert_time_unit(time_second: int) -> str:
     """Converts a time duration in seconds to a human-readable string.
 
@@ -836,15 +853,14 @@ def get_status_location(output_folder: str, offline_static: str | None) -> str:
     w3css = "https://www.w3schools.com/w3css/4/w3.css"
     if not offline_static:
         return w3css
-    import urllib.request
     static_folder = os.path.join(output_folder, offline_static)
     if not os.path.isdir(static_folder):
         os.mkdir(static_folder)
     w3css_path = os.path.join(static_folder, "w3.css")
     if not os.path.isfile(w3css_path):
-        with urllib.request.urlopen(w3css) as resp:
-            with open(w3css_path, "wb") as f:
-                f.write(resp.read())
+        content = _download(w3css)
+        with open(w3css_path, "wb") as f:
+            f.write(content)
     w3css = os.path.join(offline_static, "w3.css")
     return w3css
 
@@ -865,11 +881,9 @@ def get_tailwind_location(
 
     if not embed_css and not offline_static:
         return _TAILWIND_URL
-    import urllib.request
 
     if embed_css:
-        with urllib.request.urlopen(_TAILWIND_URL) as resp:
-            content = resp.read()
+        content = _download(_TAILWIND_URL)
         verify_checksum(content)
         return Markup(f"<script>{content.decode('utf-8')}</script>")
 
@@ -879,8 +893,7 @@ def get_tailwind_location(
     tailwind_path = os.path.join(static_folder, "tailwindcss.js")
     downloaded = not os.path.isfile(tailwind_path)
     if downloaded:
-        with urllib.request.urlopen(_TAILWIND_URL) as resp:
-            content = resp.read()
+        content = _download(_TAILWIND_URL)
     else:
         with open(tailwind_path, "rb") as f:
             content = f.read()
