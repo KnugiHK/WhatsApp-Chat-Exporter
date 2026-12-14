@@ -70,6 +70,7 @@ def test_vcard_in_lid_chat_is_attached_to_phone_number_chat(tmp_path):
     assert message.mime == "text/x-vcard"
     assert message.meta is True
     assert "vCard" in str(message.data)
+    assert (tmp_path / "vCards" / "CardinLIDchat.vcf").is_file()
 
 
 def test_vcard_in_phone_number_chat_unchanged(tmp_path):
@@ -77,6 +78,7 @@ def test_vcard_in_phone_number_chat_unchanged(tmp_path):
     data = _collection(True, [(PN_JID, 100), (OTHER_PN_JID, 101)])
     _run(db, data, tmp_path)
     assert data.get_chat(OTHER_PN_JID).get_message(101).mime == "text/x-vcard"
+    assert (tmp_path / "vCards" / "Cardinphonechat.vcf").is_file()
 
 
 def test_vcard_in_unmapped_lid_chat_is_skipped_with_warning(tmp_path, caplog):
@@ -106,6 +108,7 @@ def test_database_without_jid_map_unchanged(tmp_path):
     _run(db, data, tmp_path)
     for jid, message_id in (("11111111111111@lid", 100), (OTHER_PN_JID, 101), (UNMAPPED_LID, 102)):
         assert data.get_chat(jid).get_message(message_id).mime == "text/x-vcard"
+    assert (tmp_path / "vCards" / "CardinLIDchat.vcf").is_file()
 
 
 LEGACY_SCHEMA = """
