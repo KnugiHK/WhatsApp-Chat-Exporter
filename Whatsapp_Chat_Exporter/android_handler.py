@@ -19,6 +19,7 @@ from Whatsapp_Chat_Exporter.utility import (
     get_tailwind_location,
     convert_time_unit,
     get_jid_map_selection,
+    _to_html_media_path
 )
 from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp, sanitize_path_join
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
@@ -879,14 +880,6 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
                     {exclude_filter}
                 ORDER BY jid.raw_string ASC""")
     return cursor
-
-
-def _to_html_media_path(path: str, media_folder: str) -> str:
-    """Convert a filesystem media path into a browser-safe relative POSIX path."""
-    if os.path.isabs(media_folder):
-        rel_root = os.path.dirname(os.path.normpath(media_folder))
-        path = os.path.relpath(path, rel_root)
-    return Path(path).as_posix()
 
 
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,

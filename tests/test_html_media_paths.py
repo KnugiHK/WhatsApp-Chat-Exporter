@@ -1,8 +1,9 @@
 import mimetypes
 from pathlib import Path
 
-from Whatsapp_Chat_Exporter.android_handler import _process_single_media, _to_html_media_path
+from Whatsapp_Chat_Exporter.android_handler import _process_single_media
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message
+from Whatsapp_Chat_Exporter.utility import _to_html_media_path
 
 
 def test_to_html_media_path_converts_absolute_windows_and_relative_paths():

@@ -712,6 +712,14 @@ def sanitize_path_join(resolved_base: str, raw_path: str) -> str | None:
     return destination
 
 
+def _to_html_media_path(path: str, media_folder: str) -> str:
+    """Convert a filesystem media path into a browser-safe relative POSIX path."""
+    if os.path.isabs(media_folder):
+        rel_root = os.path.dirname(os.path.normpath(media_folder))
+        path = os.path.relpath(path, rel_root)
+    return Path(path).as_posix()
+
+
 # Android Specific
 CRYPT14_OFFSETS = (
     {"iv": 67, "db": 191},
