@@ -674,10 +674,46 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
         f"Processed {total_row_number} vCards in {convert_time_unit(total_time)}")
 
 
+def _resolve_vcard_path(path: str, base_name: str, vcard_string: str) -> str:
+    """Return a collision-free vCard file path, reusing an identical card on disk."""
+    content = vcard_string.encode("utf-8")
+    candidate = os.path.join(path, f"{base_name}.vcf")
+    suffix = 2
+    while os.path.isfile(candidate):
+        try:
+            with open(candidate, "rb") as existing_file:
+                if existing_file.read() == content:
+                    # On case-insensitive filesystems, match the actual filename on disk
+                    # so links remain valid if the export is moved to a case-sensitive host.
+                    expected_name = os.path.basename(candidate)
+                    try:
+                        entries = os.listdir(path)
+                    except OSError:
+                        entries = []
+                    if expected_name not in entries:
+                        lowered = expected_name.casefold()
+                        for entry in entries:
+                            if entry.casefold() == lowered:
+                                return os.path.join(path, entry)
+                    return candidate
+        except OSError:
+            pass
+        candidate = os.path.join(path, f"{base_name}_{suffix}.vcf")
+        suffix += 1
+    with open(candidate, "wb") as f:
+        f.write(content)
+    return candidate
+
+
 def process_vcard_item(content, path, data):
     """Process a single vCard item."""
     file_paths = []
-    vcard_names = content["ZVCARDNAME"].split("_$!<Name-Separator>!$_")
+    raw_names = content["ZVCARDNAME"]
+    vcard_names = (
+        raw_names.split("_$!<Name-Separator>!$_")
+        if raw_names is not None
+        else ["Undefined vCard File"]
+    )
     vcard_strings = content["ZVCARDSTRING"].split("_$!<VCard-Separator>!$_")
 
     # If this is a list of contacts
@@ -687,27 +723,26 @@ def process_vcard_item(content, path, data):
 
     # Save each vCard file
     for name, vcard_string in zip(vcard_names, vcard_strings):
+        if not name:
+            name = "Undefined vCard File"
         file_name = "".join(x for x in name if x.isalnum())
         file_name = file_name.encode('utf-8')[:230].decode('utf-8', 'ignore')
-        file_path = os.path.join(path, f"{file_name}.vcf")
+        if not file_name:
+            file_name = "UndefinedvCardFile"
+        file_path = _resolve_vcard_path(path, file_name, vcard_string)
         file_paths.append(file_path)
-
-        if not os.path.isfile(file_path):
-            with open(file_path, "w", encoding="utf-8") as f:
-                f.write(vcard_string)
-
-    # Create vCard summary and update message
-    vcard_summary = (
-        Markup("This media include the following vCard file(s):<br>")
-        + Markup(" | ").join(
-            Markup(f'<a href="{escape(fp)}">{escape(name)}</a>')
-            for name, fp in zip(vcard_names, file_paths)
-        )
-    )
 
     message = data.get_chat(
         content["ZCONTACTJID"]).get_message(content["ZMESSAGE"])
-    message.data = vcard_summary
+    for name, file_path in zip(vcard_names, file_paths):
+        link = Markup(f'<a href="{escape(file_path)}">{escape(name)}</a>')
+        if message.mime == "text/x-vcard" and message.data:
+            message.data = message.data + Markup("<br>") + link
+        else:
+            message.data = (
+                Markup("This media include the following vCard file(s):<br>")
+                + link
+            )
     message.mime = "text/x-vcard"
     message.media = True
     message.meta = True
