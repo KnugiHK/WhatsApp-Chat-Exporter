@@ -20,7 +20,7 @@ from Whatsapp_Chat_Exporter.utility import (
     convert_time_unit,
     get_jid_map_selection,
 )
-from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp
+from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp, sanitize_path_join
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -882,7 +882,7 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
     """Process a single media file."""
-    file_path = f"{media_folder}/{content['file_path']}"
+    file_path = sanitize_path_join(os.path.realpath(media_folder), content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"])
     # Copy the text data to caption if it is missing. This is done for
@@ -927,7 +927,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if separate_media:
             chat_display_name = safe_name(current_chat.name or message.sender
                                           or content["key_remote_jid"].split('@')[0])
-            current_filename = file_path.split("/")[-1]
+            current_filename = os.path.basename(file_path)
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
             Path(new_folder).mkdir(parents=True, exist_ok=True)
@@ -950,7 +950,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             )
         else:
             final_path = file_path
-        message.data = final_path
+        message.data = _media_path_for_html(media_folder, final_path)
     else:
         message.data = "The media is missing"
         message.mime = "media"
@@ -964,7 +964,16 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if not os.path.isfile(thumb_path):
             with open(thumb_path, "wb") as f:
                 f.write(content["thumbnail"])
-        message.thumb = thumb_path
+        message.thumb = _media_path_for_html(media_folder, thumb_path)
+
+
+def _media_path_for_html(media_folder, file_path):
+    """Keep relative media paths relative; encode absolute paths as file URLs."""
+    if os.path.isabs(media_folder):
+        return Path(file_path).as_uri()
+    if os.path.isabs(file_path):
+        file_path = os.path.relpath(file_path)
+    return Path(file_path).as_posix()
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
@@ -1585,7 +1594,7 @@ def create_txt(data, output):
             contact = jik.replace('+', '')
 
         file_name = _get_unique_txt_name(_safe_txt_name(contact, jik), jik, used_names)
-        output_file = os.path.join(output, f"{file_name}.txt")
+        output_file = sanitize_path_join(os.path.realpath(output), f"{file_name}.txt")
 
         with open(output_file, "w", encoding="utf8") as f:
             for message in chat.values():
