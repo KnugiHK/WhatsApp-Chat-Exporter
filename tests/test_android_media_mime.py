@@ -35,7 +35,7 @@ def test_media_without_file_path_is_missing(tmp_path, file_path):
     # A media row with no file_path (e.g. never downloaded) is shown as missing, not a crash
     message = _run(tmp_path, file_exists=False, file_path=file_path)
     assert message.mime == "media"
-    assert message.data == "The media is missing"
+    assert message.data == "The media has not been downloaded"
     assert message.original_mime == "image/jpeg"
 
 
