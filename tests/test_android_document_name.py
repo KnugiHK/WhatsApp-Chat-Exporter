@@ -1,5 +1,4 @@
 """A document is shown by its name: its title (message.text_data), otherwise the file's own name."""
-import os
 from mimetypes import MimeTypes
 
 import pytest
@@ -114,11 +113,3 @@ def test_missing_document_has_no_size(media_folder):
                           "Media/WhatsApp Documents/gone.pdf", "application/pdf")
     assert message.file_size is None and message.file_type is None
 
-
-def test_document_link_with_absolute_media_folder_has_no_dot_prefix(media_folder, tmp_path):
-    # With an absolute -m, message.data is an absolute path; "./" in front of it would break the link
-    message, chat = _process(media_folder, DOCUMENT, "Lease", "Media/WhatsApp Documents/contract.pdf", "application/pdf")
-    assert os.path.isabs(message.data)
-    page = _render(tmp_path, chat)
-    assert f'<a href="{message.data}"' in page
-    assert 'href="./' not in page

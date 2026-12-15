@@ -12,7 +12,7 @@ from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, get_chat_condition, Device, normalize_phone_label
-from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name
+from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
 from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_protobuf_fields
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -564,7 +564,12 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
     message.media = True
 
     if current_chat.media_base == "":
-        current_chat.media_base = media_folder + "/"
+        norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
+        if os.path.isabs(norm_base):
+            current_chat.media_base = f"file:///{norm_base.lstrip('/')}"
+        else:
+            current_chat.media_base = norm_base
+    
 
     if os.path.isfile(file_path):
         # Set MIME type
@@ -588,7 +593,7 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
         if separate_media:
             chat_display_name = safe_name(
                 current_chat.name or message.sender or content["ZCONTACTJID"].split('@')[0])
-            current_filename = file_path.split("/")[-1]
+            current_filename = os.path.basename(file_path)
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
             Path(new_folder).mkdir(parents=True, exist_ok=True)
@@ -610,7 +615,7 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
             )
         else:
             final_path = file_path
-        message.data = os.path.join(*Path(final_path).parts[1:])
+        message.data = _to_html_media_path(final_path, media_folder)
     else:
         # Handle missing media
         message.data = "The media is missing"

@@ -156,7 +156,7 @@
 									</video>
 									{% elif "/" in msg.mime %}
 										<div class="w3-panel w3-border-blue w3-pale-blue w3-rightbar w3-leftbar w3-threequarter w3-center">
-											<p>The file cannot be displayed here, however it should be located at <a href="{{ msg.data }}" dir="auto">{{ msg.file_name or "here" }}</a></p>
+											<p>The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}" dir="auto">{{ msg.file_name or "here" }}</a></p>
 										</div>
 									{% else %}
 										{% filter escape %}{{ msg.data }}{% endfilter %}
@@ -242,7 +242,7 @@
 									</video>
 									{% elif "/" in msg.mime %}
 										<div class="w3-panel w3-border-blue w3-pale-blue w3-rightbar w3-leftbar w3-threequarter w3-center">
-											<p>The file cannot be displayed here, however it should be located at <a href="{{ msg.data }}" dir="auto">{{ msg.file_name or "here" }}</a></p>
+											<p>The file cannot be displayed here, however it should be located at <a href="./{{ msg.data }}" dir="auto">{{ msg.file_name or "here" }}</a></p>
 										</div>
 									{% else %}
 										{% filter escape %}{{ msg.data }}{% endfilter %}

@@ -429,7 +429,7 @@
                                             {% elif "/" in msg.mime %}
                                                 <div class="bg-black/5 rounded-md p-2">
                                                     <span class="text-xs text-[#667781]">The file cannot be displayed here, however it should be located at</span>
-                                                    <a href="{{ msg.data }}" class="block text-[#027eb5] underline break-words font-medium" dir="auto">{{ msg.file_name or "here" }}</a>
+                                                    <a href="./{{ msg.data }}" class="block text-[#027eb5] underline break-words font-medium" dir="auto">{{ msg.file_name or "here" }}</a>
                                                     {% if msg.file_size is not none %}
                                                     <span class="block text-xs text-[#667781]">{% if msg.file_type %}{{ msg.file_type }} · {% endif %}{{ msg.file_size | bytes_to_readable }}</span>
                                                     {% endif %}
@@ -556,7 +556,7 @@
                                             {% elif "/" in msg.mime %}
                                                 <div class="bg-black/5 rounded-md p-2">
                                                     <span class="text-xs text-[#667781]">The file cannot be displayed here, however it should be located at</span>
-                                                    <a href="{{ msg.data }}" class="block text-[#027eb5] underline break-words font-medium" dir="auto">{{ msg.file_name or "here" }}</a>
+                                                    <a href="./{{ msg.data }}" class="block text-[#027eb5] underline break-words font-medium" dir="auto">{{ msg.file_name or "here" }}</a>
                                                     {% if msg.file_size is not none %}
                                                     <span class="block text-xs text-[#667781]">{% if msg.file_type %}{{ msg.file_type }} · {% endif %}{{ msg.file_size | bytes_to_readable }}</span>
                                                     {% endif %}

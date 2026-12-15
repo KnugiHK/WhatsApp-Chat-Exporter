@@ -19,6 +19,7 @@ from Whatsapp_Chat_Exporter.utility import (
     get_tailwind_location,
     convert_time_unit,
     get_jid_map_selection,
+    _to_html_media_path
 )
 from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp, sanitize_path_join
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
@@ -721,6 +722,12 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     # Ensure thumbnails directory exists
     Path(f"{media_folder}/thumbnails").mkdir(parents=True, exist_ok=True)
 
+    norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
+    html_media_base = f"file:///{norm_base.lstrip('/')}" if os.path.isabs(norm_base) else norm_base
+    for chat in data._chats.values():
+        if chat.media_base == "":
+            chat.media_base = html_media_base
+
     resolved_media_folder = os.path.realpath(media_folder)
 
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
@@ -934,7 +941,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if separate_media:
             chat_display_name = safe_name(current_chat.name or message.sender
                                           or content["key_remote_jid"].split('@')[0])
-            current_filename = file_path.split("/")[-1]
+            current_filename = os.path.basename(file_path)
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
             Path(new_folder).mkdir(parents=True, exist_ok=True)
@@ -957,7 +964,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             )
         else:
             final_path = file_path
-        message.data = final_path
+        message.data = _to_html_media_path(final_path, media_folder)
         message.file_name = title or os.path.basename(final_path)
         message.file_size = os.path.getsize(final_path)
         message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
@@ -975,7 +982,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if not os.path.isfile(thumb_path):
             with open(thumb_path, "wb") as f:
                 f.write(content["thumbnail"])
-        message.thumb = thumb_path
+        message.thumb = _to_html_media_path(thumb_path, media_folder)
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
