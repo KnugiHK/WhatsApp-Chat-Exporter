@@ -615,7 +615,7 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
             )
         else:
             final_path = file_path
-        message.data = '/'.join(Path(final_path).as_posix().split("/")[1:])
+        message.data = Path(final_path).relative_to(Path(media_folder)).as_posix()
     else:
         # Handle missing media
         message.data = "The media is missing"
