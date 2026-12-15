@@ -672,7 +672,7 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
     # Process each vCard
     with tqdm(total=total_row_number, desc="Processing vCards", unit="vcard", leave=False) as pbar:
         for content in contents:
-            process_vcard_item(content, path, data)
+            process_vcard_item(content, path, data, media_folder)
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
@@ -710,8 +710,11 @@ def _resolve_vcard_path(path: str, base_name: str, vcard_string: str) -> str:
     return candidate
 
 
-def process_vcard_item(content, path, data):
-    """Process a single vCard item."""
+def process_vcard_item(content, path, data, media_folder):
+    """Process a single vCard item.
+
+    The links are relative to media_folder, the pages' <base href>.
+    """
     file_paths = []
     raw_names = content["ZVCARDNAME"]
     vcard_names = (
@@ -740,7 +743,7 @@ def process_vcard_item(content, path, data):
     message = data.get_chat(
         content["ZCONTACTJID"]).get_message(content["ZMESSAGE"])
     for name, file_path in zip(vcard_names, file_paths):
-        link = Markup(f'<a href="{escape(file_path)}">{escape(name)}</a>')
+        link = Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(name)}</a>')
         if message.mime == "text/x-vcard" and message.data:
             message.data = message.data + Markup("<br>") + link
         else:
