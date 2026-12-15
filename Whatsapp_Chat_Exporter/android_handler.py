@@ -1666,8 +1666,8 @@ def _format_message_for_txt(message, contact):
 
     # Handle different message types
     if message.media and ("/" in message.mime or message.mime == "media"):
-        if message.data == "The media is missing":
-            message_text = "<The media is missing>"
+        if message.data in ("The media is missing", "The media has not been downloaded"):
+            message_text = f"<{message.data}>"
         else:
             message_text = f"<media file in {message.data}>"
     else:
