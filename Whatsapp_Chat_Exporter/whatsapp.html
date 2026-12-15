@@ -287,12 +287,12 @@
                             </button> -->
                         <!-- <span class="arrow-left"></span> -->
                         {% if previous %}
-                        <a href="{{ page_base }}{{ previous }}" target="_self">
+                        <a href="{{ previous }}" target="_self" class="no-base">
                             <span class="arrow-left"></span>
                         </a>
                         {% endif %}
                         {% if next %}
-                        <a href="{{ page_base }}{{ next }}" target="_self">
+                        <a href="{{ next }}" target="_self" class="no-base">
                             <span class="arrow-right"></span>
                         </a>
                         {% endif %}
@@ -680,6 +680,9 @@
         const href = this.getAttribute('href');
         if (href.startsWith('#')) {
             window.location.hash = href;
+            event.preventDefault();
+        } else if (document.baseURI !== document.URL) {
+            window.location.href = new URL(href, document.URL).href;
             event.preventDefault();
         }
         });

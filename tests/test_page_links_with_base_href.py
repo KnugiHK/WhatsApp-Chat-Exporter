@@ -1,52 +1,51 @@
-"""Previous/Next of a split chat are relative links that work under <base href="{{ media_base }}">."""
-import posixpath
-from pathlib import Path
+"""Previous/Next of a split chat keep the bare page name as href, under <base href="{{ media_base }}"> or without it."""
 
 import pytest
 
+from pathlib import Path
+from bs4 import BeautifulSoup
+from jinja2 import Environment, FileSystemLoader
 from Whatsapp_Chat_Exporter import android_handler
-from Whatsapp_Chat_Exporter.utility import _page_link_base
+
 
 TEMPLATES = Path(android_handler.__file__).parent
 
 
 @pytest.mark.parametrize("template", ["whatsapp.html", "whatsapp_old.html"])
-def test_previous_and_next_links_start_from_the_page_base(template):
+def test_previous_and_next_links_use_the_bare_page_name(template):
+    # The href is the bare page name, with or without -m: the click handler deals with <base href>
     source = (TEMPLATES / template).read_text(encoding="utf-8")
     for name in ("previous", "next"):
-        assert f'<a href="{{{{ page_base }}}}{{{{ {name} }}}}" target="_self"' in source
+        assert f'<a href="{{{{ {name} }}}}" target="_self" class="no-base">' in source
 
 
-@pytest.mark.parametrize("media_base, expected", [
-    ("", ""),
-    ("WhatsApp/", "../"),
-    ("media/WhatsApp/", "../../"),
-    ("./", ""),
-])
-def test_relative_media_folder(tmp_path, media_base, expected):
-    page = tmp_path / "chat-2.html"
-    assert _page_link_base(str(page), media_base) == expected
+@pytest.mark.parametrize("template", ["whatsapp.html", "whatsapp_old.html"])
+def test_non_anchor_no_base_links_navigate_from_the_page(template):
+    # With <base href>, a bare href would resolve against the media folder; the click handler
+    # navigates against the page instead, without touching the href attribute
+    source = (TEMPLATES / template).read_text(encoding="utf-8")
+    assert "document.baseURI !== document.URL" in source
+    assert "new URL(href, document.URL).href" in source
 
 
-def test_media_folder_outside_the_output_folder(tmp_path):
-    out = tmp_path / "Out"
-    page = out / "chat-2.html"
-    assert _page_link_base(str(page), "../Media/") == "../Out/"
-
-
-def test_absolute_media_folder_gives_a_relative_link(tmp_path):
-    out = tmp_path / "Out"
-    media = tmp_path / "Media" / "WhatsApp"
-    media_base = f"file:///{media.as_posix().lstrip('/')}/"
-    assert _page_link_base(str(out / "chat-2.html"), media_base) == "../../Out/"
-
-
-@pytest.mark.parametrize("media_base", ["WhatsApp/", "../Media/", "media/WhatsApp/"])
-def test_link_reaches_the_next_page(tmp_path, media_base):
-    # What the browser does: resolve the link against the base, which is resolved against the page
-    out = tmp_path / "Out"
-    page = out / "chat-1.html"
-    base_dir = posixpath.normpath(posixpath.join(out.as_posix(), media_base))
-    link = _page_link_base(str(page), media_base) + "chat-2.html"
-    assert not link.startswith(("/", "file:"))
-    assert posixpath.normpath(posixpath.join(base_dir, link)) == (out / "chat-2.html").as_posix()
+@pytest.mark.parametrize("template_name", ["whatsapp.html", "whatsapp_old.html"])
+@pytest.mark.parametrize("media_base", ["", "WhatsApp/", "file:///tmp/WhatsApp/"])
+def test_rendered_previous_next_links(template_name, media_base):
+    env = Environment(loader=FileSystemLoader(TEMPLATES))
+    template = env.get_template(template_name)
+    html = template.render(
+        previous="chat-1.html",
+        next="chat-3.html",
+        media_base=media_base,
+        # minimal dummy context required by the template
+        name="Test Chat",
+        msgs=[],
+        my_avatar="",
+        their_avatar="",
+        use_custom_font=False,
+    )
+    soup = BeautifulSoup(html, "html.parser")
+    for expected_href in ("chat-1.html", "chat-3.html"):
+        link = soup.find("a", href=expected_href)
+        assert link is not None
+        assert "no-base" in link.get("class", [])

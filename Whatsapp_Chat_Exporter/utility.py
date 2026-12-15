@@ -275,38 +275,12 @@ def rendering(
                 embed_css=embed_css,
                 next=next,
                 previous=previous,
-                page_base=_page_link_base(output_file_name, chat.media_base),
                 status=chat.status,
                 media_base=chat.media_base,
                 headline=headline,
                 msg_map={m.key_id: m for m in msgs}.get
             )
         )
-
-
-def _page_link_base(output_file_name: str, media_base: str) -> str:
-    """Return the folder of the page, relative to <base href="{{ media_base }}">.
-
-    Links to the other pages of a split chat are resolved against the media folder
-    of <base href>, while the pages sit next to each other in the output folder.
-    """
-    if not media_base:
-        return ""
-    page_dir = os.path.abspath(os.path.dirname(output_file_name) or ".")
-    if media_base.startswith("file:///"):
-        base_dir = media_base[len("file:///"):]
-        if not ntpath.splitdrive(base_dir)[0]:
-            base_dir = "/" + base_dir
-    else:
-        base_dir = os.path.join(page_dir, media_base)
-    try:
-        rel_path = os.path.relpath(page_dir, os.path.normpath(base_dir))
-    except ValueError:
-        # On another drive than the media folder, there is no relative path
-        return f"file:///{page_dir.replace(os.sep, '/').lstrip('/')}/"
-    if rel_path == ".":
-        return ""
-    return f"{rel_path.replace(os.sep, '/')}/"
 
 
 class Device(StrEnum):
