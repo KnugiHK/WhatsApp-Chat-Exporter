@@ -722,6 +722,12 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     # Ensure thumbnails directory exists
     Path(f"{media_folder}/thumbnails").mkdir(parents=True, exist_ok=True)
 
+    norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
+    html_media_base = f"file:///{norm_base.lstrip('/')}" if os.path.isabs(norm_base) else norm_base
+    for chat in data._chats.values():
+        if chat.media_base == "":
+            chat.media_base = html_media_base
+
     resolved_media_folder = os.path.realpath(media_folder)
 
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
@@ -904,13 +910,6 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             f"Please report the message type ({message.message_type}) to the developers."
         )
     message.media = True
-
-    if current_chat.media_base == "":
-        norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
-        if os.path.isabs(norm_base):
-            current_chat.media_base = f"file:///{norm_base.lstrip('/')}"
-        else:
-            current_chat.media_base = norm_base
 
     if file_path is not None and os.path.isfile(file_path):
         # Set mime type
