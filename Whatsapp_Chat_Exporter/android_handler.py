@@ -1530,6 +1530,27 @@ def _generate_paginated_chat(
 
     last_msg = current_chat.get_last_message().key_id
 
+    def render_page(page, messages, is_last):
+        """Write one page; a chat that fits on one page keeps its plain file name."""
+        if is_last and page == 1:
+            output_file_name = f"{output_folder}/{safe_file_name}.html"
+        else:
+            output_file_name = f"{output_folder}/{safe_file_name}-{page}.html"
+        rendering(
+            output_file_name,
+            template,
+            name,
+            messages,
+            contact,
+            w3css,
+            tailwindcss,
+            embed_css,
+            current_chat,
+            headline,
+            next=False if is_last else f"{safe_file_name}-{page + 1}.html",
+            previous=f"{safe_file_name}-{page - 1}.html" if page > 1 else False
+        )
+
     for message in current_chat.values():
         # Calculate message size
         if message.data is not None and not message.meta and not message.media:
@@ -1539,46 +1560,15 @@ def _generate_paginated_chat(
 
         if current_size > maximum_size:
             # Create a new page
-            output_file_name = f"{output_folder}/{safe_file_name}-{current_page}.html"
-            rendering(
-                output_file_name,
-                template,
-                name,
-                render_box,
-                contact,
-                w3css,
-                tailwindcss,
-                embed_css,
-                current_chat,
-                headline,
-                next=f"{safe_file_name}-{current_page + 1}.html",
-                previous=f"{safe_file_name}-{current_page - 1}.html" if current_page > 1 else False
-            )
+            render_page(current_page, render_box, is_last=False)
             render_box = [message]
             current_size = 0
             current_page += 1
         else:
             render_box.append(message)
-            if message.key_id == last_msg:
-                # Last message, create final page
-                if current_page == 1:
-                    output_file_name = f"{output_folder}/{safe_file_name}.html"
-                else:
-                    output_file_name = f"{output_folder}/{safe_file_name}-{current_page}.html"
-                rendering(
-                    output_file_name,
-                    template,
-                    name,
-                    render_box,
-                    contact,
-                    w3css,
-                    tailwindcss,
-                    embed_css,
-                    current_chat,
-                    headline,
-                    False,
-                    previous=f"{safe_file_name}-{current_page - 1}.html"
-                )
+        if message.key_id == last_msg:
+            # Last message, create final page (also when it started a new page)
+            render_page(current_page, render_box, is_last=True)
 
 
 def create_txt(data, output):
