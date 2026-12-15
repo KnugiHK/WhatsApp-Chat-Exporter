@@ -905,6 +905,13 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         )
     message.media = True
 
+    if current_chat.media_base == "":
+        norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
+        if os.path.isabs(norm_base):
+            current_chat.media_base = f"file:///{norm_base.lstrip('/')}"
+        else:
+            current_chat.media_base = norm_base
+
     if file_path is not None and os.path.isfile(file_path):
         # Set mime type
         if content["mime_type"] is None:
@@ -930,7 +937,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         if separate_media:
             chat_display_name = safe_name(current_chat.name or message.sender
                                           or content["key_remote_jid"].split('@')[0])
-            current_filename = file_path.split("/")[-1]
+            current_filename = os.path.basename(file_path)
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
             Path(new_folder).mkdir(parents=True, exist_ok=True)
