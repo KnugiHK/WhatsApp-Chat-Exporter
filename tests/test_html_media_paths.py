@@ -2,10 +2,38 @@ from mimetypes import MimeTypes
 from pathlib import Path
 from unittest.mock import patch
 
-from Whatsapp_Chat_Exporter import ios_handler
+from Whatsapp_Chat_Exporter import android_handler, ios_handler
 from Whatsapp_Chat_Exporter.android_handler import _process_single_media
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import Device, _to_html_media_path
+
+
+class _MediaCursor:
+    def __init__(self, rows):
+        self.rows = iter(rows)
+
+    def fetchone(self):
+        return next(self.rows, None)
+
+
+class _MediaDatabase:
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def cursor(self):
+        return self._cursor
+
+
+def _run_android_media(media_folder, store, rows):
+    cursor = _MediaCursor(rows)
+    with (
+        patch.object(android_handler, "_get_media_count", return_value=len(rows)),
+        patch.object(android_handler, "_get_media_cursor_legacy", return_value=cursor),
+    ):
+        android_handler.media(
+            _MediaDatabase(cursor), store, media_folder, None, (None, None), False,
+            separate_media=True,
+        )
 
 
 def test_to_html_media_path_converts_absolute_windows_and_relative_paths():
@@ -31,19 +59,17 @@ def test_process_single_media_uses_relative_posix_paths_with_abs_media_folder(tm
     chat.add_message(1, msg)
     store.add_chat("123@s.whatsapp.net", chat)
 
-    _process_single_media(
+    _run_android_media(
+        str(media_dir.resolve()),
         store,
-        {
+        [{
             "key_remote_jid": "123@s.whatsapp.net",
             "message_row_id": 1,
             "file_path": "Media/IMG.jpg",
             "mime_type": "image/jpeg",
             "thumbnail": None,
             "file_hash": None,
-        },
-        str(media_dir.resolve()),
-        MimeTypes(),
-        True,
+        }],
     )
 
     expected_base = f"file:///{media_dir.resolve().as_posix().lstrip('/')}/"
@@ -51,6 +77,40 @@ def test_process_single_media_uses_relative_posix_paths_with_abs_media_folder(tm
     assert msg.data == "separated/Alice/IMG.jpg"
     assert "\\" not in msg.data
     assert not Path(msg.data).is_absolute()
+
+
+def test_android_media_pipeline_preserves_relative_media_folder(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    media_folder = "WhatsApp"
+    media_file = Path(media_folder) / "Media" / "IMG.jpg"
+    media_file.parent.mkdir(parents=True)
+    media_file.write_bytes(b"jpg")
+
+    chat_id = "123@s.whatsapp.net"
+    chat = ChatStore(Device.ANDROID, "Alice")
+    message = Message(
+        from_me=True, timestamp=1700000000, time="12:00", key_id="k1", message_type=1
+    )
+    chat.add_message(1, message)
+    store = ChatCollection()
+    store.add_chat(chat_id, chat)
+
+    _run_android_media(
+        media_folder,
+        store,
+        [{
+            "key_remote_jid": chat_id,
+            "message_row_id": 1,
+            "file_path": "Media/IMG.jpg",
+            "mime_type": "image/jpeg",
+            "thumbnail": None,
+            "file_hash": None,
+        }],
+    )
+
+    assert chat.media_base == "WhatsApp/"
+    assert message.data == "separated/Alice/IMG.jpg"
+    assert not Path(message.data).is_absolute()
 
 
 def test_android_media_base_formats_windows_posix_and_relative_paths():
@@ -77,31 +137,19 @@ def test_android_media_base_formats_windows_posix_and_relative_paths():
 
     for media_folder, sep, is_abs, expected in cases:
         chat = ChatStore(Device.ANDROID, "Alice")
-        message = Message(
-            from_me=True, timestamp=1700000000, time="12:00", key_id="k1", message_type=1
-        )
-        chat.add_message(1, message)
         store = ChatCollection()
         store.add_chat("123@s.whatsapp.net", chat)
 
         with (
             patch("os.sep", sep),
             patch("os.path.isabs", return_value=is_abs),
-            patch("os.path.isfile", return_value=False),
+            patch.object(android_handler.Path, "mkdir"),
+            patch.object(android_handler, "_process_single_media"),
         ):
-            _process_single_media(
-                store,
-                {
-                    "key_remote_jid": "123@s.whatsapp.net",
-                    "message_row_id": 1,
-                    "file_path": "photo.jpg",
-                    "mime_type": "image/jpeg",
-                    "thumbnail": None,
-                    "file_hash": None,
-                },
+            _run_android_media(
                 media_folder,
-                MimeTypes(),
-                False,
+                store,
+                [{}],
             )
 
         assert chat.media_base == expected
