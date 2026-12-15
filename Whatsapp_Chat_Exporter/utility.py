@@ -10,6 +10,8 @@ import shutil
 import base64
 import hashlib
 import hmac
+import ntpath
+import posixpath
 from markupsafe import Markup, escape
 from datetime import datetime, timedelta, date
 from enum import IntEnum
@@ -710,6 +712,34 @@ def sanitize_path_join(resolved_base: str, raw_path: str) -> str | None:
         return None
 
     return destination
+
+
+def _to_html_media_path(path: str | Path, media_folder: str | Path) -> str:
+    """Convert a filesystem media path into a browser-safe relative POSIX path."""
+    if isinstance(path, Path):
+        path = str(path)
+    if isinstance(media_folder, Path):
+        media_folder = str(media_folder)
+
+    is_windows_path = (
+        "\\" in path
+        or "\\" in media_folder
+        or bool(ntpath.splitdrive(path)[0])
+        or bool(ntpath.splitdrive(media_folder)[0])
+    )
+
+    path_mod = ntpath if is_windows_path else posixpath
+    try:
+        rel_path = path_mod.relpath(
+            path_mod.normpath(path),
+            path_mod.normpath(media_folder),
+        )
+    except ValueError:
+        rel_path = path
+
+    if rel_path == ".":
+        return ""
+    return rel_path.replace("\\", "/")
 
 
 # Android Specific
