@@ -265,11 +265,11 @@
 		<footer class="w3-center">
 			<h2>
 			{% if previous %}
-			<a href="./{{ previous }}" target="_self">Previous</a>
+			<a href="{{ previous }}" target="_self" class="no-base">Previous</a>
 			{% endif %}
 			<h2>
 			{% if next %}
-			<a href="./{{ next }}" target="_self">Next</a>
+			<a href="{{ next }}" target="_self" class="no-base">Next</a>
 			{% else %}
 			End of History
 			{% endif %}
@@ -306,15 +306,12 @@
 		});
 		</script>
 		<script>   
-		// Prevent the <base> tag from affecting links with the class "no-base"
+		// Rewrite the href to prevent the <base> tag from affecting links with any .no-base elements
 		document.querySelectorAll('.no-base').forEach(link => {
-			link.addEventListener('click', function(event) {
-			const href = this.getAttribute('href');
-			if (href.startsWith('#')) {
-				window.location.hash = href;
-				event.preventDefault();
+			const originalHref = link.getAttribute('href');
+			if (originalHref && document.baseURI !== document.URL) {
+				link.setAttribute('href', new URL(originalHref, document.URL).href);
 			}
-			});
 		});
 		</script>
 	</body>

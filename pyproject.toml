@@ -63,4 +63,6 @@ Whatsapp_Chat_Exporter = ["*.html"]
 [dependency-groups]
 dev = [
     "pytest",
+    "beautifulsoup4",
+    "jinja2",
 ]
