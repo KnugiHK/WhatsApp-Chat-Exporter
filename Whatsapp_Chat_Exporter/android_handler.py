@@ -1133,10 +1133,10 @@ def _get_vcard_file_path(path: str, file_name: str, vcard: bytes):
     return candidate
 
 
-def _process_vcard_row(row, path, data, media_folder=None):
+def _process_vcard_row(row, path, data, media_folder):
     """Process a single vCard row and save to file.
 
-    The link is relative to media_folder (the pages' <base href>) when it is given.
+    The link is relative to media_folder, the pages' <base href>.
     """
     media_name = row["media_name"] if row["media_name"] is not None else "Undefined vCard File"
     file_name = "".join(x for x in media_name if x.isalnum())
@@ -1154,8 +1154,7 @@ def _process_vcard_row(row, path, data, media_folder=None):
         logging.warning(
             f"vCard skipped, message {row['message_row_id']} in chat {row['key_remote_jid']} not found")
         return
-    href = _to_html_media_path(file_path, media_folder) if media_folder is not None else file_path
-    link = Markup(f'<a href="{escape(href)}">{escape(media_name)}</a>')
+    link = Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(media_name)}</a>')
     if message.mime == "text/x-vcard" and message.data:
         # A message can carry several vCards; list them all
         message.data = message.data + Markup("<br>") + link

@@ -60,6 +60,7 @@ def harness(request, tmp_path: Path):
                     },
                     str(vcard_dir),
                     store,
+                    str(tmp_path),
                 )
         else:
             def process(mid: int, vcard: str, name: str | None = "Alice") -> None:
@@ -72,6 +73,7 @@ def harness(request, tmp_path: Path):
                     },
                     str(vcard_dir),
                     store,
+                    str(tmp_path),
                 )
 
         return VCardHarness(request.param, store, msgs, process), vcard_dir
@@ -93,8 +95,9 @@ def test_different_vcards_with_colliding_names_keep_separate_files(harness, name
     h.process(1, "BEGIN:VCARD\nFN:Sam One\nTEL:111\nEND:VCARD", name1)
     h.process(2, "BEGIN:VCARD\nFN:Sam Two\nTEL:222\nEND:VCARD", name2)
 
-    href1 = Path(_extract_href(h.msgs[1].data))
-    href2 = Path(_extract_href(h.msgs[2].data))
+    # The links are relative to the media folder, the parent of vCards
+    href1 = vcard_dir.parent / _extract_href(h.msgs[1].data)
+    href2 = vcard_dir.parent / _extract_href(h.msgs[2].data)
     assert href1 != href2
     assert "TEL:111" in href1.read_text(encoding="utf-8")
     assert "TEL:222" in href2.read_text(encoding="utf-8")
@@ -140,11 +143,11 @@ def test_message_with_several_vcards_links_all_of_them(harness):
 
 
 def test_missing_vcard_name_falls_back_to_default_filename(harness):
-    h, _ = harness([1])
+    h, vcard_dir = harness([1])
 
     h.process(1, "BEGIN:VCARD\nFN:Unnamed\nEND:VCARD", None)
 
-    href = Path(_extract_href(h.msgs[1].data))
+    href = vcard_dir.parent / _extract_href(h.msgs[1].data)
     assert href.exists()
     assert href.suffix == ".vcf"
 
@@ -163,11 +166,13 @@ def test_ios_identical_vcard_with_case_variant_name_reuses_disk_filename(tmp_pat
         {"ZVCARDNAME": "JO BLOGGS", "ZVCARDSTRING": card, "ZCONTACTJID": jid, "ZMESSAGE": 1},
         str(vcard_dir),
         store,
+        str(tmp_path),
     )
     ios_handler.process_vcard_item(
         {"ZVCARDNAME": "Jo Bloggs", "ZVCARDSTRING": card, "ZCONTACTJID": jid, "ZMESSAGE": 2},
         str(vcard_dir),
         store,
+        str(tmp_path),
     )
 
     href1 = Path(_extract_href(msgs[1].data)).name
@@ -192,6 +197,7 @@ def test_android_preexisting_vcard_data_preserves_content_and_appends_link(tmp_p
         },
         str(tmp_path),
         store,
+        str(tmp_path),
     )
 
     result = str(msgs[1].data)

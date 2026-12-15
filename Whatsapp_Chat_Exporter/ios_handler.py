@@ -710,10 +710,10 @@ def _resolve_vcard_path(path: str, base_name: str, vcard_string: str) -> str:
     return candidate
 
 
-def process_vcard_item(content, path, data, media_folder=None):
+def process_vcard_item(content, path, data, media_folder):
     """Process a single vCard item.
 
-    The links are relative to media_folder (the pages' <base href>) when it is given.
+    The links are relative to media_folder, the pages' <base href>.
     """
     file_paths = []
     raw_names = content["ZVCARDNAME"]
@@ -743,8 +743,7 @@ def process_vcard_item(content, path, data, media_folder=None):
     message = data.get_chat(
         content["ZCONTACTJID"]).get_message(content["ZMESSAGE"])
     for name, file_path in zip(vcard_names, file_paths):
-        href = _to_html_media_path(file_path, media_folder) if media_folder is not None else file_path
-        link = Markup(f'<a href="{escape(href)}">{escape(name)}</a>')
+        link = Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(name)}</a>')
         if message.mime == "text/x-vcard" and message.data:
             message.data = message.data + Markup("<br>") + link
         else:
