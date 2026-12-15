@@ -22,10 +22,10 @@ def test_previous_and_next_links_use_the_bare_page_name(template):
 @pytest.mark.parametrize("template", ["whatsapp.html", "whatsapp_old.html"])
 def test_non_anchor_no_base_links_navigate_from_the_page(template):
     # With <base href>, a bare href would resolve against the media folder; the click handler
-    # navigates against the page instead, without touching the href attribute
+    # or page-load rewrite navigates from document.URL instead
     source = (TEMPLATES / template).read_text(encoding="utf-8")
     assert "document.baseURI !== document.URL" in source
-    assert "new URL(href, document.URL).href" in source
+    assert "new URL(originalHref, document.URL)" in source
 
 
 @pytest.mark.parametrize("template_name", ["whatsapp.html", "whatsapp_old.html"])
