@@ -2,6 +2,7 @@
 from unittest.mock import patch
 
 from Whatsapp_Chat_Exporter import android_handler
+from Whatsapp_Chat_Exporter.data_model import ChatCollection
 
 
 class FakeCursor:
@@ -24,5 +25,5 @@ def test_media_processes_every_row_including_the_first(tmp_path):
             patch.object(android_handler, "_get_media_cursor_legacy", return_value=FakeCursor(rows)), \
             patch.object(android_handler, "_process_single_media",
                          side_effect=lambda data, content, *a, **k: seen.append(content["message_row_id"])):
-        android_handler.media(FakeDb(), None, str(tmp_path), None, (None, None), None)
+        android_handler.media(FakeDb(), ChatCollection(), str(tmp_path), None, (None, None), None)
     assert seen == [1, 2, 3]
