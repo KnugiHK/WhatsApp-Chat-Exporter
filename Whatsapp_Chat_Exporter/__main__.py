@@ -699,19 +699,19 @@ def process_messages(args, data: ChatCollection) -> None:
         )
 
         # Process calls
-        process_calls(args, db, data, filter_chat, timing)
+        process_calls(args, db, data, filter_chat, timing, args.filter_date)
 
 
-def process_calls(args, db, data: ChatCollection, filter_chat, timing) -> None:
+def process_calls(args, db, data: ChatCollection, filter_chat, timing, filter_date) -> None:
     """Process call history if available."""
     if args.android:
-        android_handler.calls(db, data, timing, filter_chat)
+        android_handler.calls(db, data, timing, filter_chat, filter_date)
     elif args.ios and args.call_db_ios is not None:
         with sqlite3.connect(args.call_db_ios) as cdb:
             cdb.row_factory = sqlite3.Row
             cdb.text_factory = lambda b: b.decode(
                 encoding="utf-8", errors="replace")
-            ios_handler.calls(cdb, data, timing, filter_chat)
+            ios_handler.calls(cdb, data, timing, filter_chat, filter_date)
 
 
 def _same_directory(a, b) -> bool:

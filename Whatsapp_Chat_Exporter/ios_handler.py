@@ -830,7 +830,7 @@ def process_vcard_item(content, path, data, media_folder):
     message.meta = True
 
 
-def calls(db, data, timezone_offset, filter_chat):
+def calls(db, data, timezone_offset, filter_chat, filter_date):
     """Process WhatsApp call records."""
     c = db.cursor()
 
@@ -839,6 +839,7 @@ def calls(db, data, timezone_offset, filter_chat):
         filter_chat[0], True, ["ZGROUPCALLCREATORUSERJIDSTRING"], None, "ios")
     chat_filter_exclude = get_chat_condition(
         filter_chat[1], False, ["ZGROUPCALLCREATORUSERJIDSTRING"], None, "ios")
+    date_filter = f'AND ZDATE {filter_date}' if filter_date is not None else ''
 
     # Get call count
     call_count_query = f"""
@@ -847,6 +848,7 @@ def calls(db, data, timezone_offset, filter_chat):
         WHERE 1=1
             {chat_filter_include}
             {chat_filter_exclude}
+            {date_filter}
     """
     c.execute(call_count_query)
     total_row_number = c.fetchone()[0]
@@ -871,6 +873,7 @@ def calls(db, data, timezone_offset, filter_chat):
         WHERE 1=1
             {chat_filter_include}
             {chat_filter_exclude}
+            {date_filter}
     """
     c.execute(calls_query)
 
