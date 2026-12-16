@@ -900,7 +900,13 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     """Process a single media file."""
     file_path = sanitize_path_join(media_folder, content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
-    message = current_chat.get_message(content["message_row_id"])
+    message = current_chat.get_message(content["message_row_id"]) if current_chat is not None else None
+    if current_chat is None or message is None:
+        logging.warning(
+            f"Media ({content['file_path']}) skipped,\n"
+            f"message {content['message_row_id']} in "
+            f"chat {content['key_remote_jid']} not found")
+        return
     # Copy the text data to caption if it is missing. This is done for
     # messages that have no caption, are not meta messages, and have
     # text data in message.data (2 = Audio, 9 = Documents, whose text data is
