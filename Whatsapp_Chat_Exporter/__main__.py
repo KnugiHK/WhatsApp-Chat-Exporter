@@ -201,7 +201,11 @@ def setup_argument_parser() -> ArgumentParser:
     media_group = parser.add_argument_group('Media Handling')
     media_group.add_argument(
         "-c", "--move-media", dest="move_media", default=False, action='store_true',
-        help="Move the media directory to output directory if the flag is set, otherwise copy it"
+        help="Move the media directory to output directory instead of copying it"
+    )
+    media_group.add_argument(
+        "--no-copy", dest="no_copy", default=False, action='store_true',
+        help="Do not copy media into the output directory after export"
     )
     media_group.add_argument(
         "--create-separated-media", dest="separate_media", default=False, action='store_true',
@@ -694,6 +698,10 @@ def _same_directory(a, b) -> bool:
 
 def handle_media_directory(args) -> None:
     """Handle media directory copying or moving."""
+    if args.no_copy and not args.move_media:
+        logging.info("Skipping media copy to output directory (--no-copy)")
+        return
+
     if os.path.isdir(args.media):
         media_destination = args.media
         if os.path.isabs(media_destination):

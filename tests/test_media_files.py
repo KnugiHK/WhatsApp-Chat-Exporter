@@ -11,7 +11,7 @@ from Whatsapp_Chat_Exporter.utility import Device, _to_html_media_path
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from Whatsapp_Chat_Exporter.__main__ import handle_media_directory
+from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, setup_argument_parser
 
 import sys
 import pytest
@@ -431,7 +431,7 @@ def test_handle_media_directory_trailing_slash_on_media_path(tmp_path):
     output.mkdir()
 
     # Trailing slash often breaks naive os.path.basename() fixes
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source) + "/",
         output=str(output),
         move_media=False,
@@ -451,7 +451,7 @@ def test_handle_media_directory_relative_media_path(tmp_path, monkeypatch):
     output.mkdir()
 
     monkeypatch.chdir(tmp_path)
-    args = SimpleNamespace(
+    args = _make_args(
         media="WhatsApp",
         output=str(output),
         move_media=False,
@@ -473,7 +473,7 @@ def test_handle_media_directory_skips_when_destination_actually_exists(tmp_path,
     existing_dest.mkdir(parents=True)
     (existing_dest / "photo.jpg").write_text("old_media")
 
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source),
         output=str(output),
         move_media=False,
@@ -494,7 +494,7 @@ def test_handle_media_directory_moves_absolute_media_path(tmp_path):
     (source / "photo.jpg").write_text("media")
     output.mkdir()
 
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source),
         output=str(output),
         move_media=True,
@@ -504,6 +504,59 @@ def test_handle_media_directory_moves_absolute_media_path(tmp_path):
 
     assert (output / "WhatsApp" / "photo.jpg").read_text() == "media"
     assert not source.exists()
+
+
+def _make_args(**overrides):
+    args = setup_argument_parser().parse_args([])
+    for key, value in overrides.items():
+        setattr(args, key, value)
+    return args
+
+
+def test_handle_media_directory_no_copy_keeps_media_out_of_output(tmp_path):
+    source = tmp_path / "source" / "WhatsApp"
+    output = tmp_path / "output"
+    source.mkdir(parents=True)
+    (source / "photo.jpg").write_text("media")
+    output.mkdir()
+
+    args = _make_args(
+        media=str(source),
+        output=str(output),
+        move_media=False,
+        no_copy=True,
+    )
+
+    handle_media_directory(args)
+
+    assert (source / "photo.jpg").read_text() == "media"
+    assert not (output / "WhatsApp").exists()
+
+
+def test_handle_media_directory_move_media_overrides_no_copy(tmp_path):
+    source = tmp_path / "source" / "WhatsApp"
+    output = tmp_path / "output"
+    source.mkdir(parents=True)
+    (source / "photo.jpg").write_text("media")
+    output.mkdir()
+
+    args = _make_args(
+        media=str(source),
+        output=str(output),
+        move_media=True,
+        no_copy=True,
+    )
+
+    handle_media_directory(args)
+
+    assert (output / "WhatsApp" / "photo.jpg").read_text() == "media"
+    assert not source.exists()
+
+
+def test_no_copy_argument_is_available():
+    args = setup_argument_parser().parse_args(["--no-copy"])
+
+    assert args.no_copy is True
 
 
 def test_handle_media_directory_separated_media_skips_original_tree(tmp_path):
@@ -521,7 +574,7 @@ def test_handle_media_directory_separated_media_skips_original_tree(tmp_path):
     (source / "vCards" / "Alice.vcf").write_text("vcard")
     output.mkdir()
 
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source),
         output=str(output),
         move_media=False,
@@ -555,7 +608,7 @@ def test_handle_media_directory_separated_media_refreshes_existing_output(tmp_pa
     (existing_dest / "vCards").mkdir()
     (existing_dest / "vCards" / "Alice.vcf").write_text("stale vcard")
 
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source),
         output=str(output),
         move_media=False,
@@ -584,7 +637,7 @@ def test_handle_media_directory_separated_media_ios_folders(tmp_path):
     (source / "separated" / "Alice" / "img.jpg").write_text("separated media")
     output.mkdir()
 
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source),
         output=str(output),
         move_media=False,
@@ -610,7 +663,7 @@ def test_handle_media_directory_separated_media_missing_folder_tolerated(tmp_pat
     (source / "separated" / "Alice" / "img.jpg").write_text("separated media")
     output.mkdir()
 
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source),
         output=str(output),
         move_media=False,
@@ -636,7 +689,7 @@ def test_handle_media_directory_move_media_wins_over_separated_media(tmp_path):
     (source / "separated" / "Alice" / "img.jpg").write_text("separated media")
     output.mkdir()
 
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(source),
         output=str(output),
         move_media=True,
@@ -665,7 +718,7 @@ def test_separated_media_copies_only_referenced_subdirs(tmp_path: Path):
 
     out_dir = tmp_path / "out"
     out_dir.mkdir()
-    args = SimpleNamespace(
+    args = _make_args(
         media=str(media_dir),
         output=str(out_dir),
         separate_media=True,
@@ -689,7 +742,7 @@ def test_handle_media_directory_separated_media_already_in_output(tmp_path, monk
     (media / "vCards" / "Alice.vcf").write_text("vcard")
 
     monkeypatch.chdir(tmp_path)
-    args = SimpleNamespace(
+    args = _make_args(
         media="WhatsApp",
         output=".",
         move_media=False,
