@@ -349,6 +349,7 @@ def print_licenses() -> int:
     for candidate in candidates:
         if os.path.isfile(candidate):
             with open(candidate, encoding="utf-8") as licenses_file:
+                sys.stdout.reconfigure(errors="backslashreplace")
                 sys.stdout.write(licenses_file.read())
             return 0
 

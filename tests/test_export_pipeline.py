@@ -1,7 +1,9 @@
+import io
 import json
 import subprocess
 from types import SimpleNamespace
 import pytest
+from Whatsapp_Chat_Exporter import __main__ as exporter_main
 from Whatsapp_Chat_Exporter.__main__ import export_json
 
 import os
@@ -152,6 +154,25 @@ def test_licenses_is_only_available_in_nuitka_binary(command_runner):
     result = command_runner(["wtsexporter", "--licenses"], False)
     assert result.returncode == 2
     assert "--licenses is only available" in result.stderr, f"STDERR was: {result.stderr}"
+
+
+def test_print_licenses_handles_characters_unavailable_in_console_encoding(
+    tmp_path, monkeypatch
+):
+    """License notices should not fail when the console encoding is limited."""
+    package_dir = tmp_path / "Whatsapp_Chat_Exporter"
+    package_dir.mkdir()
+    (tmp_path / exporter_main.LICENSES_FILENAME).write_text(
+        "Copyright © 2024", encoding="utf-8"
+    )
+    monkeypatch.setattr(exporter_main, "__file__", str(package_dir / "__main__.py"))
+    output = io.BytesIO()
+    stdout = io.TextIOWrapper(output, encoding="cp950", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+
+    assert exporter_main.print_licenses() == 0
+    stdout.flush()
+    assert output.getvalue().decode("cp950") == r"Copyright \xa9 2024"
 
 
 def test_android(command_runner):
