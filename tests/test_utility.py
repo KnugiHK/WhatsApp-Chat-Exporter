@@ -726,3 +726,40 @@ class TestSanitizePathJoin:
 
         assert sanitize_path_join(base_with_slash, "subdir/file.txt") == os.path.join(base, "subdir", "file.txt")
 
+
+
+class TestMediaFolderWarnings:
+    def test_valid_folders_pass_silently(self, tmp_path, caplog):
+        (tmp_path / "ios" / "Message" / "Media").mkdir(parents=True)
+        (tmp_path / "ios-profile-only" / "Media" / "Profile").mkdir(parents=True)
+        (tmp_path / "android" / "Media").mkdir(parents=True)
+        validate_media_folder(str(tmp_path / "ios"), Device.IOS)
+        validate_media_folder(str(tmp_path / "ios-profile-only"), Device.IOS)
+        validate_media_folder(str(tmp_path / "android"), Device.ANDROID)
+        assert caplog.records == []
+
+    def test_missing_folder_warns(self, tmp_path, caplog):
+        validate_media_folder(str(tmp_path / "absent"), Device.ANDROID)
+        assert "does not exist" in caplog.text
+        assert MEDIA_FOLDER_HINTS[Device.ANDROID] in caplog.text
+
+    def test_ios_message_media_folder_warns(self, tmp_path, caplog):
+        # Message/Media itself is the usual wrong --media value for iOS
+        media = tmp_path / "Message" / "Media"
+        media.mkdir(parents=True)
+        validate_media_folder(str(media), Device.IOS)
+        assert "has no Message/Media or Media/Profile folder" in caplog.text
+        assert MEDIA_FOLDER_HINTS[Device.IOS] in caplog.text
+
+    def test_missing_media_logs_counts(self, caplog):
+        log_missing_media(3, 100, "WhatsApp", Device.ANDROID)
+        assert "3 of 100 media files were not found" in caplog.text
+        assert MEDIA_FOLDER_HINTS[Device.ANDROID] not in caplog.text
+
+    def test_mostly_missing_media_adds_hint(self, caplog):
+        log_missing_media(60, 100, "WhatsApp", Device.IOS)
+        assert MEDIA_FOLDER_HINTS[Device.IOS] in caplog.text
+
+    def test_no_missing_media_is_silent(self, caplog):
+        log_missing_media(0, 100, "WhatsApp", Device.IOS)
+        assert caplog.records == []

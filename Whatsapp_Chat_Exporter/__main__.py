@@ -19,6 +19,7 @@ from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, 
 from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType, FilterType
 from Whatsapp_Chat_Exporter.utility import build_chat_filter, check_jid_map
 from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection
+from Whatsapp_Chat_Exporter.utility import validate_media_folder, Device
 from argparse import ArgumentParser, SUPPRESS
 from datetime import datetime
 from getpass import getpass
@@ -93,11 +94,14 @@ def setup_argument_parser() -> ArgumentParser:
     input_group = parser.add_argument_group('Input Files')
     input_group.add_argument(
         "-w", "--wa", dest="wa", default=None,
-        help="Path to contact database (default: wa.db/ContactsV2.sqlite)"
+        help="Path to the contact database file (default: wa.db/ContactsV2.sqlite)"
     )
     input_group.add_argument(
         "-m", "--media", dest="media", default=None,
-        help="Path to WhatsApp media folder (default: WhatsApp)"
+        help="Path to the WhatsApp media folder. For Android, the folder that holds Media "
+             "(default: WhatsApp). For iOS, the app group folder that holds Message and Media "
+             "(default: AppDomainGroup-group.net.whatsapp.WhatsApp.shared, or "
+             "AppDomainGroup-group.net.whatsapp.WhatsAppSMB.shared with --business)"
     )
     input_group.add_argument(
         "-b", "--backup", dest="backup", default=None,
@@ -640,6 +644,11 @@ def process_contacts(args, data: ChatCollection) -> None:
                 android_handler.contacts(db, data, args.enrich_from_vcards)
             else:
                 ios_handler.contacts(db, data)
+    else:
+        logging.warning(
+            f"Contact database not found, so some contact names may be missing: {os.path.abspath(contact_db)}")
+        if os.path.isdir(contact_db):
+            logging.warning("--wa takes the path to the database file, not its folder.")
 
 
 def process_messages(args, data: ChatCollection) -> None:
@@ -1083,6 +1092,8 @@ def main():
             )
             logging.info(f"Incremental merge completed successfully.")
         else:
+            validate_media_folder(args.media, Device.ANDROID if args.android else Device.IOS)
+
             # Process contacts
             process_contacts(args, data)
 

@@ -13,6 +13,7 @@ from markupsafe import Markup, escape
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
+from Whatsapp_Chat_Exporter.utility import log_missing_media
 from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_protobuf_fields
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -625,25 +626,29 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
 
     # Process each media item
     mime = MimeTypes()
+    missing = 0
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := c.fetchone()) is not None:
-            process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files,
-                               embed_exif, rename_media, timezone_offset)
+            if not process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files,
+                                      embed_exif, rename_media, timezone_offset):
+                missing += 1
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} media in {convert_time_unit(total_time)}")
+    log_missing_media(missing, total_row_number, media_folder, Device.IOS)
 
 
 def process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files=False,
                        embed_exif=False, rename_media=False, timezone_offset=0):
-    """Process a single media item."""
+    """Process a single media item. Returns whether its file exists."""
     file_path = f"{media_folder}/Message/{content['ZMEDIALOCALPATH']}"
     current_chat = data.get_chat(content["ZCONTACTJID"])
     message = current_chat.get_message(content["ZMESSAGE"])
     message.media = True
 
-    if os.path.isfile(file_path):
+    found = os.path.isfile(file_path)
+    if found:
         # Set MIME type
         if content["ZVCARDSTRING"] is None:
             guess = mime.guess_type(file_path)[0]
@@ -697,6 +702,8 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
     # Add caption if available
     if content["ZTITLE"] is not None:
         message.caption = content["ZTITLE"]
+
+    return found
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):

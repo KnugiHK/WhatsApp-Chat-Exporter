@@ -12,7 +12,7 @@ from Whatsapp_Chat_Exporter.utility import Device, _to_html_media_path
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, setup_argument_parser
+from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, process_contacts, setup_argument_parser
 
 import sys
 import pytest
@@ -220,6 +220,27 @@ def _run_ios_media(data: ChatCollection, media_folder: str | Path, media_items, 
     ios_handler.media(
         _ios_media_db(media_items), data, str(media_folder), None, (None, None), False, **options
     )
+
+
+def test_android_missing_media_excludes_undownloaded_media(tmp_path: Path, caplog):
+    store = ChatCollection()
+    chat = ChatStore(Device.ANDROID, "Alice")
+    for row_id in (1, 2, 3):
+        chat.add_message(row_id, Message(from_me=True, timestamp=1700000000, time="12:00",
+                                         key_id=f"k{row_id}", message_type=1))
+    store.add_chat("123@s.whatsapp.net", chat)
+    (tmp_path / "Media").mkdir()
+    (tmp_path / "Media" / "found.jpg").write_bytes(b"jpg")
+    row = {"key_remote_jid": "123@s.whatsapp.net", "mime_type": "image/jpeg",
+           "thumbnail": None, "file_hash": None}
+
+    _run_android_media(str(tmp_path), store, [
+        {**row, "message_row_id": 1, "file_path": "Media/found.jpg"},
+        {**row, "message_row_id": 2, "file_path": "Media/missing.jpg"},
+        {**row, "message_row_id": 3, "file_path": None},
+    ])
+
+    assert "1 of 2 media files were not found" in caplog.text
 
 
 def _run_ios_process(
@@ -594,6 +615,13 @@ def test_no_copy_argument_is_available():
     args = setup_argument_parser().parse_args(["--no-copy"])
 
     assert args.no_copy is True
+
+
+def test_contact_database_folder_warns(tmp_path, caplog):
+    args = SimpleNamespace(wa=str(tmp_path), android=False)
+    process_contacts(args, ChatCollection())
+    assert "Contact database not found" in caplog.text
+    assert "--wa takes the path to the database file" in caplog.text
 
 
 def test_handle_media_directory_separated_media_skips_original_tree(tmp_path):
