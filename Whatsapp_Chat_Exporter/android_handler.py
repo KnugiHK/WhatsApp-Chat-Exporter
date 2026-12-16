@@ -1413,14 +1413,6 @@ def _call_outcome(call_result, from_me, duration, bytes_transferred):
         return "in an unknown state"
 
 
-def _call_log_tables_exist(cursor):
-    """Check whether the tables linking call entries in chats to call_log exist."""
-    cursor.execute(
-        "SELECT count(*) FROM sqlite_master WHERE type='table' "
-        "AND name IN ('message_call_log', 'call_log')")
-    return cursor.fetchone()[0] == 2
-
-
 def polls(db, data, date_filter, chat_filter, empty_filter):
     """Placeholder for future polls processing implementation."""
     return

@@ -3,7 +3,7 @@ import sqlite3
 import pytest
 
 from Whatsapp_Chat_Exporter.android_handler import (
-    _call_log_tables_exist, _call_outcome, _construct_call_description,
+    _call_outcome, _construct_call_description,
     _get_messages_cursor_new, _process_single_message
 )
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, Message, Timing
@@ -94,11 +94,6 @@ def test_construct_call_description_unchanged():
     call.sender = "Alice"
     content = {"video_call": 1, "call_result": 2, "duration": 0, "bytes_transferred": 0}
     assert _construct_call_description(content, call) == "A video call from Alice was missed."
-
-
-def test_call_log_tables_exist():
-    assert _call_log_tables_exist(_make_db(with_call_log=True).cursor()) is True
-    assert _call_log_tables_exist(_make_db(with_call_log=False).cursor()) is False
 
 
 def test_in_chat_call_entries_are_described():
