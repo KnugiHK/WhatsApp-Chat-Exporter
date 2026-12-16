@@ -1,5 +1,4 @@
 from __future__ import annotations
-import os
 from datetime import datetime, tzinfo, timedelta
 from typing import Any
 from collections.abc import MutableMapping
@@ -247,7 +246,7 @@ class ChatStore:
         if media is not None:
             from Whatsapp_Chat_Exporter.utility import Device
             if self.type == Device.IOS:
-                self.my_avatar = os.path.join(media, "Media/Profile/Photo.jpg")
+                self.my_avatar = "Media/Profile/Photo.jpg"  # Relative to media_base
             elif self.type == Device.ANDROID:
                 self.my_avatar = None  # TODO: Add Android support
             else:

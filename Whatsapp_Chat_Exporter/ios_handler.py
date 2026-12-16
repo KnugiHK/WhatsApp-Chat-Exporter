@@ -79,13 +79,13 @@ def process_contact_avatars(current_chat, media_folder, contact_id):
     avatars = glob(f"{path}*")
 
     if 0 < len(avatars) <= 1:
-        current_chat.their_avatar = avatars[0]
+        current_chat.their_avatar = _to_html_media_path(avatars[0], media_folder)
     else:
         for avatar in avatars:
             if avatar.endswith(".thumb") and current_chat.their_avatar_thumb is None:
-                current_chat.their_avatar_thumb = avatar
+                current_chat.their_avatar_thumb = _to_html_media_path(avatar, media_folder)
             elif avatar.endswith(".jpg") and current_chat.their_avatar is None:
-                current_chat.their_avatar = avatar
+                current_chat.their_avatar = _to_html_media_path(avatar, media_folder)
 
 
 def get_contact_name(content):
@@ -169,8 +169,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                         "+", "").replace(" ", "").isdigit() if contact_name else True
                     if not is_phone or current_chat.name is None:
                         current_chat.name = contact_name
-                current_chat.my_avatar = os.path.join(
-                    media_folder, "Media/Profile/Photo.jpg")
+                current_chat.my_avatar = "Media/Profile/Photo.jpg"
 
             # Process avatar images
             process_contact_avatars(current_chat, media_folder, contact_id)
@@ -617,6 +616,13 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     """
     c.execute(media_query)
 
+    # Avatar paths are relative to media_base, so chats without media need it too
+    norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
+    html_media_base = f"file:///{norm_base.lstrip('/')}" if os.path.isabs(norm_base) else norm_base
+    for chat in data._chats.values():
+        if chat.media_base == "":
+            chat.media_base = html_media_base
+
     # Process each media item
     mime = MimeTypes()
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
@@ -636,14 +642,6 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
     current_chat = data.get_chat(content["ZCONTACTJID"])
     message = current_chat.get_message(content["ZMESSAGE"])
     message.media = True
-
-    if current_chat.media_base == "":
-        norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
-        if os.path.isabs(norm_base):
-            current_chat.media_base = f"file:///{norm_base.lstrip('/')}"
-        else:
-            current_chat.media_base = norm_base
-    
 
     if os.path.isfile(file_path):
         # Set MIME type

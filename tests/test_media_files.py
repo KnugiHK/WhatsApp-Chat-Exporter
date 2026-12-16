@@ -391,6 +391,28 @@ def test_ios_media_count_skips_items_without_a_local_file(tmp_path: Path, caplog
     assert "Processed 1 media" in caplog.text
 
 
+@pytest.mark.parametrize("absolute", [False, True])
+def test_ios_avatars_are_relative_to_media_base(tmp_path: Path, monkeypatch, absolute):
+    monkeypatch.chdir(tmp_path)
+    media_folder = str(tmp_path / "Shared") if absolute else "Shared"
+    profile = Path(media_folder) / "Media" / "Profile"
+    profile.mkdir(parents=True)
+    (profile / "123-1.jpg").write_bytes(b"jpg")
+    (profile / "123-1.thumb").write_bytes(b"thumb")
+
+    chat = ChatStore(Device.IOS, "Alice", media_folder)
+    data = ChatCollection()
+    data.add_chat("123@s.whatsapp.net", chat)
+    ios_handler.process_contact_avatars(chat, media_folder, "123@s.whatsapp.net")
+    _run_ios_media(data, media_folder, [])
+
+    # A chat without media still needs media_base, or its avatars resolve against the output folder
+    assert chat.media_base.endswith("Shared/")
+    assert chat.my_avatar == "Media/Profile/Photo.jpg"
+    assert chat.their_avatar == "Media/Profile/123-1.jpg"
+    assert chat.their_avatar_thumb == "Media/Profile/123-1.thumb"
+
+
 # vCards
 
 JID = "123@s.whatsapp.net"
