@@ -13,7 +13,7 @@ import importlib.metadata
 from Whatsapp_Chat_Exporter import android_crypt, exported_handler, android_handler
 from Whatsapp_Chat_Exporter import ios_handler, ios_media_handler
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
-from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt
+from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt, get_call_log_selection
 from Whatsapp_Chat_Exporter.utility import readable_to_bytes, safe_name, bytes_to_readable
 from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, check_update
 from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType, FilterType
@@ -670,6 +670,7 @@ def process_messages(args, data: ChatCollection) -> None:
                             get_transcription_selection(db))
             data.set_system("media_caption_selection",
                             get_media_caption_selection(db))
+            data.set_system("call_log_sql", get_call_log_selection(db))
         else:
             message_handler = ios_handler
 

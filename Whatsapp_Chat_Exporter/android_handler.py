@@ -110,7 +110,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                 data.get_system("transcription_selection"),
                 data.get_system("jid_map_exists"),
                 data.get_system("media_caption_selection"),
-                _call_log_tables_exist(c)
+                data.get_system("call_log_sql"),
             )
             table_message = True
         except Exception as e:
@@ -271,7 +271,7 @@ def _get_messages_cursor_new(
     transcription_selection,
     jid_map_exists,
     media_caption_selection,
-    call_log_exists=False
+    call_log_sql
 ):
     """Get cursor for new database schema."""
     empty_filter = get_cond_for_empty(
@@ -283,22 +283,6 @@ def _get_messages_cursor_new(
         filter_chat[0], True, ["key_remote_jid", "group_sender_jid"], "jid_global", "android")
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid_global", "android")
-    if call_log_exists:
-        # Call entries shown inside a chat (message_type 90) link to call_log
-        call_log_selection = """call_log.video_call as call_video_call,
-                            call_log.call_result,
-                            call_log.duration as call_duration,
-                            call_log.bytes_transferred as call_bytes_transferred,"""
-        call_log_join = """LEFT JOIN message_call_log
-                            ON message_call_log.message_row_id = message._id
-                        LEFT JOIN call_log
-                            ON call_log._id = message_call_log.call_log_row_id"""
-    else:
-        call_log_selection = """NULL as call_video_call,
-                            NULL as call_result,
-                            NULL as call_duration,
-                            NULL as call_bytes_transferred,"""
-        call_log_join = ""
 
     cursor.execute(f"""SELECT {remote_jid_selection} as key_remote_jid,
                             message._id,
@@ -318,7 +302,7 @@ def _get_messages_cursor_new(
                             {group_jid_selection} as group_sender_jid,
                             chat.subject as chat_subject,
                             missed_call_logs.video_call,
-                            {call_log_selection}
+                            {call_log_sql.selection}
                             message.sender_jid_row_id,
                             message_system.action_type,
                             message_system_group.is_me_joined,
@@ -368,7 +352,7 @@ def _get_messages_cursor_new(
                             ON jid_new._id = message_system_number_change.new_jid_row_id
                         LEFT JOIN receipt_user
                             ON receipt_user.message_row_id = message._id
-                        {call_log_join}
+                        {call_log_sql.join}
                         {get_jid_map_join(jid_map_exists)}
                     WHERE key_remote_jid <> '-1'
                         {empty_filter}
