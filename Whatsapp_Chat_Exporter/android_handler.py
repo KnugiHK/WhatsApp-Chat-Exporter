@@ -109,7 +109,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                 filter_chat,
                 data.get_system("transcription_selection"),
                 data.get_system("jid_map_exists"),
-                data.get_system("media_caption_selection")
+                data.get_system("media_caption_selection"),
                 _call_log_tables_exist(c)
             )
             table_message = True
@@ -270,7 +270,7 @@ def _get_messages_cursor_new(
     filter_chat,
     transcription_selection,
     jid_map_exists,
-    media_caption_selection
+    media_caption_selection,
     call_log_exists=False
 ):
     """Get cursor for new database schema."""
