@@ -18,6 +18,32 @@ else:
     support_encrypted = True
 
 
+def _remove_path(path: str) -> None:
+    """Remove a file, symlink (including broken ones), or directory if present."""
+    if os.path.islink(path) or not os.path.isdir(path):
+        if os.path.islink(path) or os.path.exists(path):
+            os.unlink(path)
+    else:
+        shutil.rmtree(path)
+
+
+def _ensure_clean_directory(dir_path: str, root_dir: str) -> None:
+    """Create dir_path, removing any non-directory blockers in its ancestor chain."""
+    abs_dir = os.path.abspath(dir_path)
+    abs_root = os.path.abspath(root_dir)
+
+    if os.path.commonpath([abs_dir, abs_root]) != abs_root:
+        raise ValueError(f"Destination {dir_path} escapes root {root_dir}")
+
+    rel = os.path.relpath(abs_dir, abs_root)
+    current = abs_root
+    if rel != ".":
+        for part in rel.split(os.sep):
+            current = os.path.join(current, part)
+            if os.path.islink(current) or (os.path.exists(current) and not os.path.isdir(current)):
+                _remove_path(current)
+
+    os.makedirs(abs_dir, exist_ok=True)
 
 
 class BackupExtractor:
@@ -209,8 +235,9 @@ class BackupExtractor:
                 ORDER BY relativePath
                 """
             )
-            if not os.path.isdir(_wts_id):
-                os.mkdir(_wts_id)
+            if not os.path.isdir(_wts_id) or os.path.islink(_wts_id):
+                _remove_path(_wts_id)
+            os.makedirs(_wts_id, exist_ok=True)
 
             with tqdm(total=total_row_number, desc="Extracting WhatsApp files", unit="file", leave=False) as pbar:
                 while (row := c.fetchone()) is not None:
@@ -223,15 +250,13 @@ class BackupExtractor:
                     flags = row["flags"]
 
                     if flags == 2:  # Directory
-                        if os.path.isfile(destination) or os.path.islink(destination):
-                            os.unlink(destination)
-                        os.makedirs(destination, exist_ok=True)
+                        _ensure_clean_directory(destination, root_dir=_wts_id)
                     elif flags == 1:  # File
                         parent = os.path.dirname(destination)
                         if parent:
-                            if os.path.isfile(parent) or os.path.islink(parent):
-                                os.unlink(parent)
-                            os.makedirs(parent, exist_ok=True)
+                            _ensure_clean_directory(parent, root_dir=_wts_id)
+                        if os.path.isdir(destination) or os.path.islink(destination):
+                            _remove_path(destination)
                         shutil.copyfile(os.path.join(self.base_dir, folder, hashes), destination)
                         metadata = BPListReader(row["metadata"]).parse()
                         _creation = metadata["$objects"][1]["Birth"]
