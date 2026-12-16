@@ -521,19 +521,20 @@ def _process_metadata_message(message, content, data, table_message):
     message.data = determine_metadata(content, name or fallback)
 
     if message.data is None:
-        if content["video_call"] is not None:  # Missed call
-            message.meta = True
-            if content["video_call"] == 1:
-                message.data = "A video call was missed"
-            elif content["video_call"] == 0:
-                message.data = "A voice call was missed"
-        elif table_message and content["call_result"] is not None:  # Call entry in the chat
+        if table_message and content["call_result"] is not None:
+            # Call entry in the chat
             message.meta = True
             call_type = "video" if content["call_video_call"] else "voice"
             outcome = _call_outcome(
                 content["call_result"], message.from_me,
                 content["call_duration"], content["call_bytes_transferred"])
             message.data = f"A {call_type} call was {outcome}"
+        elif content["video_call"] is not None:  # Missed call in other ocasions
+            message.meta = True
+            if content["video_call"] == 1:
+                message.data = "A video call was missed"
+            elif content["video_call"] == 0:
+                message.data = "A voice call was missed"
         elif content["data"] is None and content["thumb_image"] is None:
             message.meta = True
             message.data = None
@@ -1391,7 +1392,7 @@ def _construct_call_description(content, call):
     )
     outcome = _call_outcome(
         content['call_result'], call.from_me, content['duration'], content['bytes_transferred'])
-    return description + outcome + "."
+    return f"{description}{outcome}."
 
 
 def _call_outcome(call_result, from_me, duration, bytes_transferred):
