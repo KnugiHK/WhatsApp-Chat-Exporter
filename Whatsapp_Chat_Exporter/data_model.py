@@ -127,6 +127,7 @@ class ChatCollection(MutableMapping):
 
         Raises:
             TypeError: If chat is not a ChatStore object
+            ValueError: If chat ID already exists in the collection
         """
         if not isinstance(chat, ChatStore):
             raise TypeError("Chat must be a ChatStore object")

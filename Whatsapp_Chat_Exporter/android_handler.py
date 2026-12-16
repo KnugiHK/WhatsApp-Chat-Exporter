@@ -58,8 +58,15 @@ def contacts(db, data, enrich_from_vcards):
 
     with tqdm(total=total_row_number, desc="Processing contacts", unit="contact", leave=False) as pbar:
         while (row := _fetch_row_safely(c)) is not None:
-            current_chat = data.add_chat(row["jid"], ChatStore(
-                Device.ANDROID, row["display_name"]))
+            try:
+                current_chat = data.add_chat(row["jid"], ChatStore(
+                    Device.ANDROID, row["display_name"]))
+            except ValueError:
+                logging.warning(
+                    f"The contact ({row['jid']}) has multiple entries in the"
+                    "database, \nwhich is currently not supported. "
+                )
+                continue
             if row["status"] is not None:
                 current_chat.status = row["status"]
             pbar.update(1)
