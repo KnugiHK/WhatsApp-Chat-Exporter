@@ -452,6 +452,40 @@ const generateHTML = (content) =>
             cursor: pointer;
         }
 
+        .download-progress {
+            min-height: 260px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+
+        .download-progress[hidden] {
+            display: none;
+        }
+
+        .download-spinner {
+            width: 40px;
+            height: 40px;
+            margin-bottom: 16px;
+            border: 3px solid var(--border-color);
+            border-top-color: var(--primary-color);
+            border-radius: 50%;
+            animation: download-spin 0.8s linear infinite;
+        }
+
+        @keyframes download-spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .download-progress p {
+            margin: 0 0 8px;
+            color: var(--light-text);
+        }
+
         @media (max-width: 420px) {
             .download-dialog {
                 padding: 20px;
@@ -611,6 +645,11 @@ const generateHTML = (content) =>
                 </div>
             </div>
         </form>
+        <div class="download-progress" id="download-progress" aria-live="polite" aria-busy="true" hidden>
+            <span class="download-spinner" aria-hidden="true"></span>
+            <p>Connecting to GitHub Releases...</p>
+            <p>Your download will start shortly.</p>
+        </div>
     </dialog>
     
     <script>
@@ -633,11 +672,15 @@ const generateHTML = (content) =>
 
         const downloadDialog = document.getElementById('download-dialog');
         const downloadLink = document.getElementById('download-link');
+        const downloadForm = document.getElementById('download-form');
+        const downloadProgress = document.getElementById('download-progress');
         const downloadAssets = {
             windows: { x64: 'wtsexporter_win_x64.exe', arm64: 'wtsexporter_win_arm64.exe' },
             macos: { x64: 'wtsexporter_macos_x64', arm64: 'wtsexporter_macos_arm64' },
             linux: { x64: 'wtsexporter_linux_x64', arm64: 'wtsexporter_linux_arm64' }
         };
+        let downloadStatusTimer;
+        let downloadCloseTimer;
 
         document.getElementById('open-download-dialog').addEventListener('click', () => {
             downloadDialog.showModal();
@@ -647,8 +690,19 @@ const generateHTML = (content) =>
             downloadDialog.close();
         });
 
+        downloadDialog.addEventListener('close', () => {
+            window.clearTimeout(downloadStatusTimer);
+            window.clearTimeout(downloadCloseTimer);
+            downloadForm.hidden = false;
+            downloadProgress.hidden = true;
+        });
+
         downloadLink.addEventListener('click', () => {
-            downloadDialog.close();
+            downloadStatusTimer = window.setTimeout(() => {
+                downloadForm.hidden = true;
+                downloadProgress.hidden = false;
+                downloadCloseTimer = window.setTimeout(() => downloadDialog.close(), 2000);
+            }, 0);
         });
 
         document.getElementById('download-form').addEventListener('change', () => {
