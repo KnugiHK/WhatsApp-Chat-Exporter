@@ -1,8 +1,167 @@
+import json
+import subprocess
+from types import SimpleNamespace
+import pytest
+from Whatsapp_Chat_Exporter.__main__ import export_json
+
 import os
 import json
 import pytest
 from unittest.mock import patch, mock_open, MagicMock
 from Whatsapp_Chat_Exporter.utility import incremental_merge
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+
+import pytest
+from pathlib import Path
+from bs4 import BeautifulSoup
+from jinja2 import Environment, FileSystemLoader
+from Whatsapp_Chat_Exporter import android_handler
+
+
+# Export behavior
+
+def test_export_json_writes_relative_path_to_output_directory(tmp_path, monkeypatch):
+    """Relative JSON export paths should be resolved against --output."""
+    output = tmp_path / "out"
+    output.mkdir()
+    monkeypatch.chdir(tmp_path)
+    args = SimpleNamespace(
+        json="result.json",
+        output=str(output),
+        json_per_chat=False,
+        telegram=False,
+        avoid_encoding_json=False,
+        pretty_print_json=None,
+    )
+
+    export_json(args, {})
+
+    assert (output / "result.json").is_file()
+    assert not (tmp_path / "result.json").exists()
+    assert json.loads((output / "result.json").read_text()) == {}
+
+
+def test_export_per_chat_json_writes_to_output_directory(tmp_path, monkeypatch):
+    """Per-chat JSON exports should also stay inside --output."""
+    output = tmp_path / "out"
+    output.mkdir()
+    monkeypatch.chdir(tmp_path)
+    args = SimpleNamespace(
+        json="result.json",
+        output=str(output),
+        json_per_chat=True,
+        telegram=False,
+        avoid_encoding_json=False,
+        pretty_print_json=None,
+        timezone_offset=0,
+    )
+
+    export_json(args, {"123": {"name": "Alice", "messages": {}}})
+
+    assert (output / "result" / "Alice.json").is_file()
+    assert not (tmp_path / "result" / "Alice.json").exists()
+
+
+@pytest.mark.parametrize(
+    "chat_names",
+    [
+        ("Same Chat", "Same Chat"),
+        ("Same Chat", "same chat"),
+        ("Same Chat!", "Same Chat?"),  # collide only after sanitising
+    ],
+)
+def test_export_per_chat_json_keeps_chats_with_colliding_names(
+    tmp_path, monkeypatch, chat_names
+):
+    """Two chats with the same name must not overwrite each other's JSON file."""
+    output = tmp_path / "out"
+    output.mkdir()
+    monkeypatch.chdir(tmp_path)
+    args = SimpleNamespace(
+        json="result.json",
+        output=str(output),
+        json_per_chat=True,
+        telegram=False,
+        avoid_encoding_json=False,
+        pretty_print_json=None,
+        timezone_offset=0,
+    )
+
+    export_json(args, {
+        "123-1@g.us": {"name": chat_names[0], "messages": {}},
+        "456-2@g.us": {"name": chat_names[1], "messages": {}},
+    })
+
+    files = list((output / "result").glob("*.json"))
+    assert len(files) == 2
+    exported = set()
+    for path in files:
+        exported.update(json.loads(path.read_text()))
+    assert exported == {"123-1@g.us", "456-2@g.us"}
+    # the second chat is told apart by its id, not by export order
+    assert any("456-2" in path.name for path in files)
+
+
+@pytest.fixture
+def command_runner():
+    """
+    A pytest fixture to simplify running commands.  This is a helper
+    function that you can use in multiple tests.
+    """
+    def _run_command(command_list, check=True):
+        """
+        Runs a command and returns the result.
+
+        Args:
+            command_list (list): A list of strings representing the command
+                and its arguments (e.g., ["python", "my_script.py", "arg1"]).
+            check (bool, optional):  If True, raise an exception if the
+                command returns a non-zero exit code.  Defaults to True.
+
+        Returns:
+            subprocess.CompletedProcess: The result of the command.
+        """
+        return subprocess.run(
+            command_list,
+            capture_output=True,
+            text=True,
+            check=check,
+        )
+    return _run_command
+
+
+def test_sanity_check(command_runner):
+    """
+    This is a basic sanity check to make sure all modules can be imported
+    This runs the exporter without any arguments.  It should fail with a 
+    message about missing arguments.
+    """
+    result = command_runner(["wtsexporter"], False)
+    expected_stderr = "You must define the device type"
+    assert expected_stderr in result.stderr, f"STDERR was: {result.stderr}"
+    assert result.returncode == 2
+
+
+def test_licenses_is_only_available_in_nuitka_binary(command_runner):
+    """The license notices are only embedded in the standalone binaries."""
+    result = command_runner(["wtsexporter", "--licenses"], False)
+    assert result.returncode == 2
+    assert "--licenses is only available" in result.stderr, f"STDERR was: {result.stderr}"
+
+
+def test_android(command_runner):
+    ...
+
+
+def test_ios(command_runner):
+    ...
+
+# Incremental merge
 
 # Test data setup
 BASE_PATH = "AppDomainGroup-group.net.whatsapp.WhatsApp.shared"
@@ -353,3 +512,97 @@ def test_incremental_merge_media_copy(mock_filesystem):
         # Verify media file operations
         assert mock_filesystem["makedirs"].call_count >= 2  # At least target dir and media dir
         assert mock_filesystem["copy2"].call_count == 2  # Two media files copied
+
+# JSON UTF-8 output
+
+"""JSON output is UTF-8 whatever the system's default encoding is.
+
+On Windows the default is the ANSI code page (cp1256 for Arabic, cp1252 ...), so with
+--avoid-encoding-json an emoji in any message stopped the export with UnicodeEncodeError.
+The test runs the export in a child Python whose default encoding is ASCII (C locale, no UTF-8 mode).
+"""
+
+# light bulb + Arabic; the child gets it from its own (ASCII) source, not from argv
+TEXT = "\U0001f4a1 \u0639\u0642\u062f"
+
+CHILD = textwrap.dedent(r"""
+    import locale, sys
+    from types import SimpleNamespace
+    assert locale.getpreferredencoding(False).lower() not in ("utf-8", "utf8"), "default encoding is UTF-8"
+    from Whatsapp_Chat_Exporter.__main__ import export_json
+    out = sys.argv[1]
+    text = "\U0001f4a1 \u0639\u0642\u062f"
+    # an ASCII chat name: here file names are ASCII too (on Windows they are always Unicode)
+    data = {"111@s.whatsapp.net": {"name": "Office", "messages": {"1": {"data": text}}}}
+    for per_chat in (True, False):
+        args = SimpleNamespace(json="chats" if per_chat else "result.json", output=out, json_per_chat=per_chat,
+                               telegram=False, avoid_encoding_json=True, pretty_print_json=None)
+        export_json(args, data)
+""")
+
+
+def run_child(tmp_path):
+    env = dict(os.environ, LC_ALL="C", LANG="C", PYTHONCOERCECLOCALE="0", PYTHONUTF8="0",
+               PYTHONIOENCODING="utf-8")
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env["PYTHONPATH"] = root + os.pathsep + env.get("PYTHONPATH", "")
+    return subprocess.run([sys.executable, "-X", "utf8=0", "-c", CHILD, str(tmp_path)],
+                          env=env, capture_output=True, text=True, encoding="utf-8")
+
+
+def test_json_is_written_as_utf8_without_utf8_mode(tmp_path):
+    r = run_child(tmp_path)
+    assert r.returncode == 0, r.stderr
+    with open(tmp_path / "chats" / "Office.json", encoding="utf-8") as f:
+        assert TEXT in f.read()
+    with open(tmp_path / "result.json", encoding="utf-8") as f:
+        assert json.load(f)["111@s.whatsapp.net"]["messages"]["1"]["data"] == TEXT
+
+# Page links with base href
+
+"""Previous/Next of a split chat keep the bare page name as href, under <base href="{{ media_base }}"> or without it."""
+
+
+
+
+TEMPLATES = Path(android_handler.__file__).parent
+
+
+@pytest.mark.parametrize("template", ["whatsapp.html", "whatsapp_old.html"])
+def test_previous_and_next_links_use_the_bare_page_name(template):
+    # The href is the bare page name, with or without -m: the click handler deals with <base href>
+    source = (TEMPLATES / template).read_text(encoding="utf-8")
+    for name in ("previous", "next"):
+        assert f'<a href="{{{{ {name} }}}}" target="_self" class="no-base">' in source
+
+
+@pytest.mark.parametrize("template", ["whatsapp.html", "whatsapp_old.html"])
+def test_non_anchor_no_base_links_navigate_from_the_page(template):
+    # With <base href>, a bare href would resolve against the media folder; the click handler
+    # or page-load rewrite navigates from document.URL instead
+    source = (TEMPLATES / template).read_text(encoding="utf-8")
+    assert "document.baseURI !== document.URL" in source
+    assert "new URL(originalHref, document.URL)" in source
+
+
+@pytest.mark.parametrize("template_name", ["whatsapp.html", "whatsapp_old.html"])
+@pytest.mark.parametrize("media_base", ["", "WhatsApp/", "file:///tmp/WhatsApp/"])
+def test_rendered_previous_next_links(template_name, media_base):
+    env = Environment(loader=FileSystemLoader(TEMPLATES))
+    template = env.get_template(template_name)
+    html = template.render(
+        previous="chat-1.html",
+        next="chat-3.html",
+        media_base=media_base,
+        # minimal dummy context required by the template
+        name="Test Chat",
+        msgs=[],
+        my_avatar="",
+        their_avatar="",
+        use_custom_font=False,
+    )
+    soup = BeautifulSoup(html, "html.parser")
+    for expected_href in ("chat-1.html", "chat-3.html"):
+        link = soup.find("a", href=expected_href)
+        assert link is not None
+        assert "no-base" in link.get("class", [])
