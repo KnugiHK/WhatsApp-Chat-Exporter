@@ -1,4 +1,5 @@
 import re
+import sqlite3
 import pytest
 from mimetypes import MimeTypes
 from pathlib import Path
@@ -198,6 +199,29 @@ def test_android_media_base_is_not_overwritten_when_already_set(tmp_path: Path):
     assert chat.media_base == "custom_base/"
 
 
+def _ios_media_db(media_items: list[tuple[str, str | None]]) -> sqlite3.Connection:
+    """An iOS message database holding one media item per (message key, local path)."""
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE ZWACHATSESSION (Z_PK, ZCONTACTJID);
+        CREATE TABLE ZWAGROUPMEMBER (Z_PK, ZMEMBERJID);
+        CREATE TABLE ZWAMESSAGE (Z_PK, ZCHATSESSION, ZGROUPMEMBER, ZMESSAGEDATE);
+        CREATE TABLE ZWAMEDIAITEM (ZMESSAGE, ZMEDIALOCALPATH, ZMEDIAURL, ZVCARDSTRING, ZMEDIAKEY, ZTITLE);
+        INSERT INTO ZWACHATSESSION VALUES (1, '123@s.whatsapp.net');
+    """)
+    for key, local_path in media_items:
+        db.execute("INSERT INTO ZWAMESSAGE VALUES (?, 1, NULL, 0)", (key,))
+        db.execute("INSERT INTO ZWAMEDIAITEM VALUES (?, ?, NULL, NULL, NULL, NULL)", (key, local_path))
+    return db
+
+
+def _run_ios_media(data: ChatCollection, media_folder: str | Path, media_items, **options):
+    ios_handler.media(
+        _ios_media_db(media_items), data, str(media_folder), None, (None, None), False, **options
+    )
+
+
 def _run_ios_process(
     media_folder: str | Path,
     *,
@@ -221,19 +245,9 @@ def _run_ios_process(
     data = ChatCollection()
     data.add_chat(chat_id, chat)
 
-    ios_handler.process_media_item(
-        {
-            "ZMEDIALOCALPATH": filename,
-            "ZCONTACTJID": chat_id,
-            "ZMESSAGE": "message-1",
-            "ZVCARDSTRING": None,
-            "ZTITLE": None,
-        },
-        data,
-        str(media_folder),
-        MimeTypes(),
-        separate_media=separate_media,
-        fix_dot_files=fix_dot_files,
+    _run_ios_media(
+        data, media_folder, [("message-1", filename)],
+        separate_media=separate_media, fix_dot_files=fix_dot_files,
     )
     return chat, message
 
@@ -346,19 +360,7 @@ def test_media_base_formats_windows_posix_and_relative_paths():
             patch("os.path.isabs", return_value=is_abs),
             patch("os.path.isfile", return_value=False),
         ):
-            ios_handler.process_media_item(
-                {
-                    "ZMEDIALOCALPATH": "photo.jpg",
-                    "ZCONTACTJID": "123@s.whatsapp.net",
-                    "ZMESSAGE": "message-1",
-                    "ZVCARDSTRING": None,
-                    "ZTITLE": None,
-                },
-                data,
-                media_folder,
-                MimeTypes(),
-                separate_media=False,
-            )
+            _run_ios_media(data, media_folder, [("message-1", "photo.jpg")])
 
         assert chat.media_base == expected
         assert not chat.media_base.startswith("file:////")
@@ -374,6 +376,19 @@ def test_media_base_not_overwritten_when_already_set(tmp_path: Path):
     )
 
     assert chat.media_base == "custom_base/"
+
+
+def test_ios_media_count_skips_items_without_a_local_file(tmp_path: Path, caplog):
+    chat = ChatStore(Device.IOS, "Alice")
+    for key in ("downloaded", "not-downloaded"):
+        chat.add_message(key, Message(from_me=True, timestamp=1700000000, time="12:00", key_id=key))
+    data = ChatCollection()
+    data.add_chat("123@s.whatsapp.net", chat)
+
+    with caplog.at_level(logging.INFO):
+        _run_ios_media(data, tmp_path, [("downloaded", "photo.jpg"), ("not-downloaded", None)])
+
+    assert "Processed 1 media" in caplog.text
 
 
 # vCards
