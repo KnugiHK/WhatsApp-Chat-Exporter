@@ -61,7 +61,7 @@ def _export(db):
     data = ChatCollection()
     c = db.cursor()
     cursor = _get_messages_cursor_new(
-        c, False, None, [None, None], "NULL AS transcription_text", False, _call_log_tables_exist(c))
+        c, False, None, [None, None], "NULL AS transcription_text", False, "NULL AS media_caption", _call_log_tables_exist(c))
     while (row := cursor.fetchone()) is not None:
         _process_single_message(data, row, True, Timing(0))
     return data.get_chat(CONTACT_JID)
