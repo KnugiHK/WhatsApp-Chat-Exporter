@@ -16,8 +16,9 @@ from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt
 from Whatsapp_Chat_Exporter.utility import readable_to_bytes, safe_name, bytes_to_readable
 from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, check_update
-from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType
-from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection, check_jid_map
+from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType, FilterType
+from Whatsapp_Chat_Exporter.utility import build_chat_filter, check_jid_map
+from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection
 from argparse import ArgumentParser, SUPPRESS
 from datetime import datetime
 from getpass import getpass
@@ -238,12 +239,22 @@ def setup_argument_parser() -> ArgumentParser:
         help="The date format for the date filter"
     )
     filter_group.add_argument(
-        "--include", dest="filter_chat_include", nargs='*', metavar="phone number",
+        "--include", dest="filter_chat_include", nargs='*', metavar=FilterType.PHONE_NUMBER,
         help="Include chats that match the supplied phone number"
     )
     filter_group.add_argument(
-        "--exclude", dest="filter_chat_exclude", nargs='*', metavar="phone number",
+        "--exclude", dest="filter_chat_exclude", nargs='*', metavar=FilterType.PHONE_NUMBER,
         help="Exclude chats that match the supplied phone number"
+    )
+    filter_group.add_argument(
+        "--include-chat", dest="filter_chat_include_chat", nargs='*', metavar=FilterType.GROUP_NAME,
+        help=("Include group chats whose name matches the supplied name. "
+              "Group identifiers can be filtered with --include instead")
+    )
+    filter_group.add_argument(
+        "--exclude-chat", dest="filter_chat_exclude_chat", nargs='*', metavar=FilterType.GROUP_NAME,
+        help=("Exclude group chats whose name matches the supplied name. "
+              "Group identifiers can be filtered with --exclude instead")
     )
     filter_group.add_argument(
         "--dont-filter-empty", dest="filter_empty", default=True, action='store_false',
@@ -426,12 +437,16 @@ def validate_args(parser: ArgumentParser, args) -> None:
         args.template = "whatsapp_old.html"
 
     # Chat filter validation
-    if args.filter_chat_include is not None and args.filter_chat_exclude is not None:
+    include_filter_used = args.filter_chat_include is not None or args.filter_chat_include_chat is not None
+    exclude_filter_used = args.filter_chat_exclude is not None or args.filter_chat_exclude_chat is not None
+    if include_filter_used and exclude_filter_used:
         parser.error(
             "Chat inclusion and exclusion filters cannot be used together.")
 
     validate_chat_filters(parser, args.filter_chat_include)
     validate_chat_filters(parser, args.filter_chat_exclude)
+    validate_chat_filters(parser, args.filter_chat_include_chat, FilterType.GROUP_NAME)
+    validate_chat_filters(parser, args.filter_chat_exclude_chat, FilterType.GROUP_NAME)
 
     # EXIF dependency validation
     if args.embed_exif:
@@ -445,13 +460,22 @@ def validate_args(parser: ArgumentParser, args) -> None:
             )
 
 
-def validate_chat_filters(parser: ArgumentParser, chat_filter: list[str] | None) -> None:
-    """Validate chat filters to ensure they contain only phone numbers."""
+def validate_chat_filters(
+    parser: ArgumentParser,
+    chat_filter: list[str] | None,
+    filter_type: FilterType = FilterType.PHONE_NUMBER,
+) -> None:
+    """Validate chat filters to ensure they contain only valid identifiers."""
     if chat_filter is not None:
         for chat in chat_filter:
-            if not chat.isnumeric():
+            if filter_type is FilterType.PHONE_NUMBER:
+                valid = chat.isnumeric()
+            else:
+                # non-empty string for group names
+                valid = bool(chat.strip())
+            if not valid:
                 parser.error(
-                    "Enter a phone number in the chat filter. See https://wts.knugi.dev/docs?dest=chat")
+                    f"Enter a {filter_type} in the chat filter. See https://wts.knugi.dev/docs?dest=chat")
 
 
 def process_date_filter(parser: ArgumentParser, args) -> None:
@@ -629,13 +653,14 @@ def process_messages(args, data: ChatCollection) -> None:
         )
         exit(6)
 
-    filter_chat = (args.filter_chat_include, args.filter_chat_exclude)
     timing = Timing(args.timezone_offset or None)
 
     with sqlite3.connect(msg_db) as db:
         db.row_factory = sqlite3.Row
         db.text_factory = lambda b: b.decode(
             encoding="utf-8", errors="replace")
+
+        filter_chat = build_chat_filter(db, args)
 
         # Process messages
         if args.android:

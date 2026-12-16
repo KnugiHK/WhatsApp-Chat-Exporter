@@ -610,8 +610,109 @@ def _get_group_condition(jid: str, platform: str) -> str:
             "Only android and ios are supported for argument platform if jid is not None")
 
 
+# Chat Filter
+ChatFilter = list[str | tuple[str, bool]]
+
+
+def _group_name_pattern(name: str) -> str:
+    """Build a LIKE pattern that matches name, treating LIKE metacharacters literally."""
+    escaped = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def find_group_jids_by_name(db, args, name: str) -> set[str]:
+    """Find the JIDs of group chats whose name matches name.
+
+    Group subjects are stored in the chat table on Android and in
+    ZWACHATSESSION on iOS. Older Android exports may only carry them in
+    wa_contacts, so the contact database is also consulted as a fallback.
+    """
+    pattern = _group_name_pattern(name)
+    jids = set()
+
+    if args.android:
+        queries = [(
+            """SELECT jid.raw_string AS jid
+               FROM chat
+                   INNER JOIN jid ON chat.jid_row_id = jid._id
+               WHERE jid.type == 1 AND chat.subject LIKE ? ESCAPE '\\'""",
+            (pattern,),
+        )]
+    else:
+        queries = [(
+            """SELECT ZCONTACTJID AS jid
+               FROM ZWACHATSESSION
+               WHERE ZGROUPINFO IS NOT NULL AND ZPARTNERNAME LIKE ? ESCAPE '\\'""",
+            (pattern,),
+        )]
+
+    for query, parameters in queries:
+        try:
+            jids.update(row["jid"] for row in db.execute(query, parameters) if row["jid"])
+        except sqlite3.OperationalError as e:
+            logging.debug(
+                f'Got sql error "{e}" while resolving the group name "{name}".')
+
+    if args.android:
+        contact_db = args.wa if args.wa else "wa.db"
+        if os.path.isfile(contact_db):
+            try:
+                with sqlite3.connect(f"file:{contact_db}?mode=ro", uri=True) as contacts:
+                    contacts.row_factory = sqlite3.Row
+                    contacts.text_factory = lambda b: b.decode(
+                        encoding="utf-8", errors="replace")
+                    jids.update(
+                        row["jid"] for row in contacts.execute(
+                            """SELECT jid FROM wa_contacts
+                               WHERE jid LIKE '%@g.us'
+                                   AND COALESCE(display_name, wa_name) LIKE ? ESCAPE '\\'""",
+                            (pattern,)) if row["jid"])
+            except sqlite3.Error as e:
+                logging.debug(
+                    f'Got sql error "{e}" while resolving the group name "{name}" in the contact database.')
+
+    return jids
+
+
+def _resolve_filter_entries(
+    db, args, phones: list[str] | None, group_names: list[str] | None
+) -> ChatFilter | None:
+    """Combine phone numbers with group JIDs resolved from group names."""
+    entries: ChatFilter = list(phones or [])
+
+    for name in group_names or []:
+        jids = find_group_jids_by_name(db, args, name)
+        if not jids:
+            logging.warning(f'No group chat matches the name "{name}".')
+            continue
+        entries.extend((jid, True) for jid in sorted(jids))
+
+    return entries or None
+
+
+def build_chat_filter(db, args) -> tuple[list[str | tuple[str, bool]] | None, list[str | tuple[str, bool]] | None]:
+    """Build chat filter entries from CLI arguments, resolving group names to JIDs."""
+    include = _resolve_filter_entries(
+        db, args, args.filter_chat_include, args.filter_chat_include_chat
+    )
+    exclude = _resolve_filter_entries(
+        db, args, args.filter_chat_exclude, args.filter_chat_exclude_chat
+    )
+
+
+    if args.filter_chat_include_chat and not include:
+        logging.error(
+            "No group chat matches the names given with --include-chat. "
+            "Check the group names in the chat list of an exported JSON file, "
+            "or filter by group identifier with --include instead."
+        )
+        raise SystemExit(7)
+
+    return (include or None, exclude or None)
+
+
 def get_chat_condition(
-    filter: list[str] | None,
+    filter: list[str | tuple[str, bool]] | None,
     include: bool,
     columns: list[str],
     jid: str | None = None,
@@ -624,7 +725,10 @@ def get_chat_condition(
     backups/databases on their own device).
 
     Args:
-        filter: A list of phone numbers to include or exclude.
+        filter: A list of filter entries. Each entry is either a plain string
+            (matched against any chat) or a (value, True) tuple, which restricts
+            the match to group chats. Group-only entries are skipped when the
+            query provides no way to identify groups.
         include: True to include chats that match the filter, False to exclude them.
         columns: A list of column names to check against the filter.
         jid: The JID column name (used for group identification).
@@ -650,10 +754,30 @@ def get_chat_condition(
 
     # Build conditions for each chat filter
     conditions = []
-    for index, chat in enumerate(filter):
+    for chat in filter:
+        group_only = False
+        if isinstance(chat, tuple):
+            chat, group_only = chat
+
         # Add connector for subsequent conditions (with double space)
         connector = " OR" if include else " AND"
-        prefix = connector if index > 0 else ""
+        prefix = connector if conditions else ""
+
+        if group_only:
+            # The entry matches group chats only: the chat's own JID must
+            # match and the chat must be a group.
+            if is_group_condition is None:
+                logging.debug(
+                    "Chat filter value '%s' matches group chats only, but this "
+                    "query provides no group context, so the value is skipped.",
+                    chat)
+                continue
+            match_condition = f"({columns[0]} LIKE '%{chat}%' AND {is_group_condition})"
+            if include:
+                conditions.append(f"{prefix} {match_condition}")
+            else:
+                conditions.append(f"{prefix} NOT {match_condition}")
+            continue
 
         # Primary column condition
         operator = "LIKE" if include else "NOT LIKE"
@@ -667,6 +791,8 @@ def get_chat_condition(
                 group_condition = f" AND ({columns[1]} {operator} '%{chat}%' AND {is_group_condition})"
             conditions.append(group_condition)
 
+    if not conditions:
+        return ""
     combined_conditions = "".join(conditions)
     return f"AND ({combined_conditions})"
 
@@ -767,6 +893,11 @@ class Crypt(IntEnum):
 class DbType(StrEnum):
     MESSAGE = "message"
     CONTACT = "contact"
+
+
+class FilterType(StrEnum):
+    PHONE_NUMBER = "phone number"
+    GROUP_NAME = "group name"
 
 
 def determine_metadata(content: sqlite3.Row, init_msg: str | None) -> Markup | None:
