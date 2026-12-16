@@ -372,20 +372,21 @@ def _members_added_text(ztext, data):
 def _system_message_text(content, sender, is_group_message, data):
     """Return the text of a known system message stored without text, or None."""
     message_type = content["ZMESSAGETYPE"]
-    if message_type not in (6, 10, 12, 59, 60):
-        return None
     event = (message_type, content["ZGROUPEVENTTYPE"])
 
     # These group events store member IDs in ZTEXT rather than readable text
-    if is_group_message and content["ZTEXT"]:
-        if event == (6, 50):
-            return _members_added_text(content["ZTEXT"], data)
-        if event == (6, 9):
-            return f"{sender or 'A participant'} changed their phone number"
-        if event == (6, 2) and content["ZTEXT"].endswith(("@lid", "@s.whatsapp.net")):
-            return f"{_member_label(content['ZTEXT'], data)} was added"
-    if content["ZTEXT"]:
-        return None
+    if ztext := content["ZTEXT"]:
+        if not is_group_message:
+            return None
+        match event:
+            case (6, 50):
+                return _members_added_text(ztext, data)
+            case (6, 9):
+                return f"{sender or 'A participant'} changed their phone number"
+            case (6, 2) if ztext.endswith(("@lid", "@s.whatsapp.net")):
+                return f"{_member_label(ztext, data)} was added"
+            case _:
+                return None
 
     if is_group_message:
         who = sender or "A participant"
@@ -434,11 +435,12 @@ def process_message_data(message, content, is_group_message, data, message_map):
         message.sender = None
 
     # Handle system messages that are stored without text
-    system_text = _system_message_text(content, message.sender, is_group_message, data)
-    if system_text is not None:
-        message.data = system_text
-        message.meta = True
-        return False
+    if content["ZMESSAGETYPE"] in {6, 10, 12, 59, 60}:
+        system_text = _system_message_text(content, message.sender, is_group_message, data)
+        if system_text is not None:
+            message.data = system_text
+            message.meta = True
+            return False
 
     # Handle metadata messages
     if content["ZMESSAGETYPE"] == 6:
