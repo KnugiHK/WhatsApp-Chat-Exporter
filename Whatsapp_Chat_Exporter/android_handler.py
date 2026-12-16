@@ -109,7 +109,8 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                 filter_chat,
                 data.get_system("transcription_selection"),
                 data.get_system("jid_map_exists"),
-                data.get_system("media_caption_selection")
+                data.get_system("media_caption_selection"),
+                data.get_system("call_log_sql"),
             )
             table_message = True
         except Exception as e:
@@ -269,7 +270,8 @@ def _get_messages_cursor_new(
     filter_chat,
     transcription_selection,
     jid_map_exists,
-    media_caption_selection
+    media_caption_selection,
+    call_log_sql
 ):
     """Get cursor for new database schema."""
     empty_filter = get_cond_for_empty(
@@ -300,6 +302,7 @@ def _get_messages_cursor_new(
                             {group_jid_selection} as group_sender_jid,
                             chat.subject as chat_subject,
                             missed_call_logs.video_call,
+                            {call_log_sql.selection}
                             message.sender_jid_row_id,
                             message_system.action_type,
                             message_system_group.is_me_joined,
@@ -349,6 +352,7 @@ def _get_messages_cursor_new(
                             ON jid_new._id = message_system_number_change.new_jid_row_id
                         LEFT JOIN receipt_user
                             ON receipt_user.message_row_id = message._id
+                        {call_log_sql.join}
                         {get_jid_map_join(jid_map_exists)}
                     WHERE key_remote_jid <> '-1'
                         {empty_filter}
@@ -517,7 +521,15 @@ def _process_metadata_message(message, content, data, table_message):
     message.data = determine_metadata(content, name or fallback)
 
     if message.data is None:
-        if content["video_call"] is not None:  # Missed call
+        if table_message and content["call_result"] is not None:
+            # Call entry in the chat
+            message.meta = True
+            call_type = "video" if content["call_video_call"] else "voice"
+            outcome = _call_outcome(
+                content["call_result"], message.from_me,
+                content["call_duration"], content["call_bytes_transferred"])
+            message.data = f"A {call_type} call was {outcome}"
+        elif content["video_call"] is not None:  # Missed call in other ocasions
             message.meta = True
             if content["video_call"] == 1:
                 message.data = "A video call was missed"
@@ -1378,24 +1390,28 @@ def _construct_call_description(content, call):
         f"call {'to' if call.from_me else 'from'} "
         f"{call.sender} was "
     )
+    outcome = _call_outcome(
+        content['call_result'], call.from_me, content['duration'], content['bytes_transferred'])
+    return f"{description}{outcome}."
 
-    if content['call_result'] in (0, 4, 7):
-        description += "cancelled." if call.from_me else "missed."
-    elif content['call_result'] == 2:
-        description += "not answered." if call.from_me else "missed."
-    elif content['call_result'] == 3:
-        description += "unavailable."
-    elif content['call_result'] == 5:
-        call_time = convert_time_unit(content['duration'])
-        call_bytes = bytes_to_readable(content['bytes_transferred'])
-        description += (
+
+def _call_outcome(call_result, from_me, duration, bytes_transferred):
+    """Describe how a call ended, e.g. "missed" or "initiated and lasted for ..."."""
+    if call_result in (0, 4, 7):
+        return "cancelled" if from_me else "missed"
+    elif call_result == 2:
+        return "not answered" if from_me else "missed"
+    elif call_result == 3:
+        return "unavailable"
+    elif call_result == 5:
+        call_time = convert_time_unit(duration)
+        call_bytes = bytes_to_readable(bytes_transferred)
+        return (
             f"initiated and lasted for {call_time} "
-            f"with {call_bytes} data transferred."
+            f"with {call_bytes} data transferred"
         )
     else:
-        description += "in an unknown state."
-
-    return description
+        return "in an unknown state"
 
 
 def polls(db, data, date_filter, chat_filter, empty_filter):

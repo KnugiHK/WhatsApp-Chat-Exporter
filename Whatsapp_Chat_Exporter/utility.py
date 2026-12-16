@@ -18,7 +18,7 @@ from enum import IntEnum
 from tqdm import tqdm
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
 from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
-from typing import Any
+from typing import Any, NamedTuple
 from enum import StrEnum, IntEnum
 from pathlib import Path
 
@@ -900,6 +900,11 @@ class FilterType(StrEnum):
     GROUP_NAME = "group name"
 
 
+class OptionalSQL(NamedTuple):
+    selection: str
+    join: str
+
+
 def determine_metadata(content: sqlite3.Row, init_msg: str | None) -> Markup | None:
     """Determines the metadata of a message.
 
@@ -1149,6 +1154,38 @@ def get_media_caption_selection(db: sqlite3.Connection) -> str:
         return "message_media.media_caption AS media_caption"
     else:
         return "NULL AS media_caption"
+
+def get_call_log_selection(db: sqlite3.Connection) -> OptionalSQL:
+    """
+    Returns the SQL selection statement for the call log based on the database schema.
+
+    Args:
+        db (sqlite3.Connection): The SQLite database connection.
+    Returns:
+        CallLogSQL: The SQL selection statement and join clause for the call log.
+    """
+    cursor = db.cursor()
+    cursor.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' "
+        "AND name IN ('message_call_log', 'call_log')")
+
+    if cursor.fetchone()[0] == 2:
+        # Call entries shown inside a chat (message_type 90) link to call_log
+        call_log_selection = """call_log.video_call as call_video_call,
+                            call_log.call_result,
+                            call_log.duration as call_duration,
+                            call_log.bytes_transferred as call_bytes_transferred,"""
+        call_log_join = """LEFT JOIN message_call_log
+                            ON message_call_log.message_row_id = message._id
+                        LEFT JOIN call_log
+                            ON call_log._id = message_call_log.call_log_row_id"""
+    else:
+        call_log_selection = """NULL as call_video_call,
+                            NULL as call_result,
+                            NULL as call_duration,
+                            NULL as call_bytes_transferred,"""
+        call_log_join = ""
+    return OptionalSQL(selection=call_log_selection, join=call_log_join)
 
 
 def setup_template(template: str | None, no_avatar: bool, experimental: bool = False) -> jinja2.Template:
