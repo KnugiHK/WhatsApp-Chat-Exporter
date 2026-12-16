@@ -370,7 +370,9 @@ def _members_added_text(ztext, data):
 
 
 def _system_message_text(content, sender, is_group_message, data):
-    """Return the text of a known system message stored without text, or None."""
+    """Return the text of a known system message stored without text, or None.
+    event (75, 2), (59, 5) are known to exists but we do not know what they are
+    """
     message_type = content["ZMESSAGETYPE"]
     event = (message_type, content["ZGROUPEVENTTYPE"])
 
@@ -434,7 +436,7 @@ def process_message_data(message, content, is_group_message, data, message_map):
     else:
         message.sender = None
 
-    # Handle system messages that are stored without text
+    # Handle system messages that are stored WITHOUT text
     if content["ZMESSAGETYPE"] in {6, 10, 12, 59, 60}:
         system_text = _system_message_text(content, message.sender, is_group_message, data)
         if system_text is not None:
@@ -442,7 +444,7 @@ def process_message_data(message, content, is_group_message, data, message_map):
             message.meta = True
             return False
 
-    # Handle metadata messages
+    # Handle system messages that are stored WITH text
     if content["ZMESSAGETYPE"] == 6:
         return process_metadata_message(message, content, is_group_message, data)
 
