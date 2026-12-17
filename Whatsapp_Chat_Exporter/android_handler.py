@@ -950,11 +950,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     if found:
         # Set mime type
         if content["mime_type"] is None:
-            guess = mime.guess_type(file_path)[0]
-            if guess is not None:
-                message.mime = guess
-            else:
-                message.mime = "application/octet-stream"
+            message.mime = mime.guess_type(file_path)[0] or "application/octet-stream"
         else:
             message.mime = content["mime_type"]
 
@@ -963,7 +959,6 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             if message.mime == "application/octet-stream" or not extension:
                 new_file_path = file_path[:-1]
             else:
-                extension = mime.guess_extension(message.mime)
                 new_file_path = file_path[:-1] + extension
             os.rename(file_path, new_file_path)
             file_path = new_file_path
