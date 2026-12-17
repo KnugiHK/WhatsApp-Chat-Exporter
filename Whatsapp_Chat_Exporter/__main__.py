@@ -401,6 +401,11 @@ def validate_args(parser: ArgumentParser, args) -> None:
         parser.error("WhatsApp Business is only available on iOS for now.")
     if "??" not in args.headline:
         parser.error("--headline must contain '??' for replacement.")
+    if args.wa and os.path.isdir(args.wa):
+        parser.error(
+            "--wa takes the path to the database file, "
+            f"not its folder: {os.path.abspath(args.wa)}"
+        )
 
     # JSON validation
     if args.json_per_chat and args.json and (
@@ -646,9 +651,9 @@ def process_contacts(args, data: ChatCollection) -> None:
                 ios_handler.contacts(db, data)
     else:
         logging.warning(
-            f"Contact database not found, so some contact names may be missing: {os.path.abspath(contact_db)}")
-        if os.path.isdir(contact_db):
-            logging.warning("--wa takes the path to the database file, not its folder.")
+            "Contact database not found, so some contact names "
+            f"may be missing: {os.path.abspath(contact_db)}"
+        )
 
 
 def process_messages(args, data: ChatCollection) -> None:
