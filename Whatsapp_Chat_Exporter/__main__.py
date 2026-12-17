@@ -636,7 +636,7 @@ def handle_decrypt_error(error: int) -> None:
         exit(5)
 
 
-def process_contacts(args, data: ChatCollection) -> None:
+def process_contacts(args, data: ChatCollection, wa_default: bool) -> None:
     """Process contacts from the database."""
     contact_db = args.wa if args.wa else "wa.db" if args.android else "ContactsV2.sqlite"
 
@@ -649,7 +649,7 @@ def process_contacts(args, data: ChatCollection) -> None:
                 android_handler.contacts(db, data, args.enrich_from_vcards)
             else:
                 ios_handler.contacts(db, data)
-    else:
+    elif not wa_default:
         logging.warning(
             "Contact database not found, so some contact names "
             f"may be missing: {os.path.abspath(contact_db)}"
@@ -1044,6 +1044,7 @@ def main():
         process_exported_chat(args, data)
     else:
         # Process Android or iOS data
+        wa_default = False
         if args.android:
             # Set default media path if not provided
             if args.media is None:
@@ -1054,6 +1055,7 @@ def main():
                 args.db = "msgstore.db"
             if args.wa is None:
                 args.wa = "wa.db"
+                wa_default = True
 
             # Decrypt backup if needed
             if args.key is not None:
@@ -1086,6 +1088,7 @@ def main():
                 args.db = identifiers.MESSAGE
             if args.wa is None:
                 args.wa = "ContactsV2.sqlite"
+                wa_default = True
 
         if args.incremental_merge:
             incremental_merge(
@@ -1100,7 +1103,7 @@ def main():
             validate_media_folder(args.media, Device.ANDROID if args.android else Device.IOS)
 
             # Process contacts
-            process_contacts(args, data)
+            process_contacts(args, data, wa_default)
 
             # Enrich contacts from vCards if needed
             if args.android and contact_store and not contact_store.is_empty():
