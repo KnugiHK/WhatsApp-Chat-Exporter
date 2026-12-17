@@ -945,9 +945,18 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             f"Please report the message type ({message.message_type}) to the developers."
         )
     message.media = True
+    # "media" below marks a missing file for rendering; keep the recorded type for JSON consumers
+    message.original_mime = content["mime_type"]
 
-    found = file_path is not None and os.path.isfile(file_path)
-    if found:
+    # Handle thumbnail
+    if content["thumbnail"] is not None:
+        thumb_path = f"{media_folder}/thumbnails/{b64decode(content['file_hash']).hex()}.png"
+        if not os.path.isfile(thumb_path):
+            with open(thumb_path, "wb") as f:
+                f.write(content["thumbnail"])
+        message.thumb = _to_html_media_path(thumb_path, media_folder)
+
+    if file_path is not None and os.path.isfile(file_path):
         # Set mime type
         if content["mime_type"] is None:
             message.mime = mime.guess_type(file_path)[0] or "application/octet-stream"
@@ -991,22 +1000,12 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         else:
             final_path = file_path
         message.data = _to_html_media_path(final_path, media_folder)
+        return True
     else:
         message.data = "The media has not been downloaded" if file_path is None else "The media is missing"
         message.mime = "media"
         message.meta = True
-    # "media" above marks a missing file for rendering; keep the recorded type for JSON consumers
-    message.original_mime = content["mime_type"]
-
-    # Handle thumbnail
-    if content["thumbnail"] is not None:
-        thumb_path = f"{media_folder}/thumbnails/{b64decode(content['file_hash']).hex()}.png"
-        if not os.path.isfile(thumb_path):
-            with open(thumb_path, "wb") as f:
-                f.write(content["thumbnail"])
-        message.thumb = _to_html_media_path(thumb_path, media_folder)
-
-    return None if file_path is None else found
+        return None if file_path is None else False
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
