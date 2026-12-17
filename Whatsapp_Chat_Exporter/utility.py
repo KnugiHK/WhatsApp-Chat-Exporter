@@ -868,6 +868,48 @@ def _to_html_media_path(path: str | Path, media_folder: str | Path) -> str:
     return rel_path.replace("\\", "/")
 
 
+# Each device's media folder holds at least one of these subfolders.
+MEDIA_FOLDER_MARKERS = {
+    Device.ANDROID: (("Media",),),
+    Device.IOS: (("Message", "Media"), ("Media", "Profile")),
+}
+MEDIA_FOLDER_HINTS = {
+    Device.ANDROID: 'For Android, --media should be the "WhatsApp" folder that holds "Media".',
+    Device.IOS: (
+        "For iOS, --media should be the extracted app group folder "
+        '(such as "AppDomainGroup-group.net.whatsapp.WhatsApp.shared") that holds '
+        '"Message" and "Media", not the "Message/Media" folder inside it.'
+    ),
+}
+
+
+def validate_media_folder(media_folder: str, device: Device) -> None:
+    """Warn if --media doesn't look like the device's WhatsApp media folder."""
+    markers = MEDIA_FOLDER_MARKERS[device]
+    if any(os.path.isdir(os.path.join(media_folder, *marker)) for marker in markers):
+        return
+    absolute = os.path.abspath(media_folder)
+    if not os.path.isdir(media_folder):
+        logging.warning(f"The media folder does not exist: {absolute}")
+    else:
+        expected = " or ".join("/".join(marker) for marker in markers)
+        logging.warning(f"The media folder {absolute} has no {expected} folder.")
+    logging.warning(MEDIA_FOLDER_HINTS[device])
+
+
+def log_missing_media(missing: int, looked_up: int, media_folder: str, device: Device) -> None:
+    """Warn about media files that the database lists but the media folder lacks."""
+    if missing == 0:
+        return
+    logging.warning(
+        f"{missing} of {looked_up} media files were not found in {os.path.abspath(media_folder)}. "
+        'The output shows them as "The media is missing".'
+    )
+    # Most files missing usually means --media points at the wrong folder.
+    if missing * 2 > looked_up:
+        logging.warning(MEDIA_FOLDER_HINTS[device])
+
+
 # Android Specific
 CRYPT14_OFFSETS = (
     {"iv": 67, "db": 191},

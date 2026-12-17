@@ -13,6 +13,7 @@ from markupsafe import Markup, escape
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
+from Whatsapp_Chat_Exporter.utility import log_missing_media
 from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_protobuf_fields
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -79,13 +80,13 @@ def process_contact_avatars(current_chat, media_folder, contact_id):
     avatars = glob(f"{path}*")
 
     if 0 < len(avatars) <= 1:
-        current_chat.their_avatar = avatars[0]
+        current_chat.their_avatar = _to_html_media_path(avatars[0], media_folder)
     else:
         for avatar in avatars:
             if avatar.endswith(".thumb") and current_chat.their_avatar_thumb is None:
-                current_chat.their_avatar_thumb = avatar
+                current_chat.their_avatar_thumb = _to_html_media_path(avatar, media_folder)
             elif avatar.endswith(".jpg") and current_chat.their_avatar is None:
-                current_chat.their_avatar = avatar
+                current_chat.their_avatar = _to_html_media_path(avatar, media_folder)
 
 
 def get_contact_name(content):
@@ -169,8 +170,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                         "+", "").replace(" ", "").isdigit() if contact_name else True
                     if not is_phone or current_chat.name is None:
                         current_chat.name = contact_name
-                current_chat.my_avatar = os.path.join(
-                    media_folder, "Media/Profile/Photo.jpg")
+                current_chat.my_avatar = "Media/Profile/Photo.jpg"
 
             # Process avatar images
             process_contact_avatars(current_chat, media_folder, contact_id)
@@ -573,7 +573,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         filter_chat[1], False, ["ZWACHATSESSION.ZCONTACTJID", "ZMEMBERJID"], "ZGROUPINFO", "ios")
     date_filter = f'AND ZMESSAGEDATE {filter_date}' if filter_date is not None else ''
 
-    # Get media count
+    # Get media count, with the same conditions as the media query below
     media_count_query = f"""
         SELECT count()
         FROM ZWAMEDIAITEM
@@ -583,7 +583,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
                 ON ZWAMESSAGE.ZCHATSESSION = ZWACHATSESSION.Z_PK
             LEFT JOIN ZWAGROUPMEMBER
                 ON ZWAMESSAGE.ZGROUPMEMBER = ZWAGROUPMEMBER.Z_PK
-        WHERE 1=1
+        WHERE ZMEDIALOCALPATH IS NOT NULL
             {date_filter}
             {chat_filter_include}
             {chat_filter_exclude}
@@ -617,33 +617,39 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     """
     c.execute(media_query)
 
+    # Avatar paths are relative to media_base, so chats without media need it too
+    norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
+    html_media_base = f"file:///{norm_base.lstrip('/')}" if os.path.isabs(norm_base) else norm_base
+    for chat in data._chats.values():
+        if chat.media_base == "":
+            chat.media_base = html_media_base
+
     # Process each media item
     mime = MimeTypes()
+    missing = 0
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := c.fetchone()) is not None:
-            process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files,
-                               embed_exif, rename_media, timezone_offset)
+            if not process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files,
+                                      embed_exif, rename_media, timezone_offset):
+                missing += 1
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} media in {convert_time_unit(total_time)}")
+    log_missing_media(missing, total_row_number, media_folder, Device.IOS)
 
 
 def process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files=False,
                        embed_exif=False, rename_media=False, timezone_offset=0):
-    """Process a single media item."""
+    """Process a single media item. Returns whether its file exists."""
     file_path = f"{media_folder}/Message/{content['ZMEDIALOCALPATH']}"
     current_chat = data.get_chat(content["ZCONTACTJID"])
     message = current_chat.get_message(content["ZMESSAGE"])
     message.media = True
 
-    if current_chat.media_base == "":
-        norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
-        if os.path.isabs(norm_base):
-            current_chat.media_base = f"file:///{norm_base.lstrip('/')}"
-        else:
-            current_chat.media_base = norm_base
-    
+    # Add caption if available
+    if content["ZTITLE"] is not None:
+        message.caption = content["ZTITLE"]
 
     if os.path.isfile(file_path):
         # Set MIME type
@@ -658,7 +664,6 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
             if message.mime == "application/octet-stream" or not extension:
                 new_file_path = file_path[:-1]
             else:
-                extension = mime.guess_extension(message.mime)
                 new_file_path = file_path[:-1] + extension
             os.rename(file_path, new_file_path)
             file_path = new_file_path
@@ -690,15 +695,13 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
         else:
             final_path = file_path
         message.data = _to_html_media_path(final_path, media_folder)
+        return True
     else:
         # Handle missing media
         message.data = "The media is missing"
         message.mime = "media"
         message.meta = True
-
-    # Add caption if available
-    if content["ZTITLE"] is not None:
-        message.caption = content["ZTITLE"]
+        return False
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):

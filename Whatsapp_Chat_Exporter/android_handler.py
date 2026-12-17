@@ -19,7 +19,8 @@ from Whatsapp_Chat_Exporter.utility import (
     get_tailwind_location,
     convert_time_unit,
     get_jid_map_selection,
-    _to_html_media_path
+    _to_html_media_path,
+    log_missing_media
 )
 from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp, sanitize_path_join
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
@@ -749,14 +750,20 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
 
     resolved_media_folder = os.path.realpath(media_folder)
 
+    missing = 0
+    looked_up = 0
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := _fetch_row_safely(content_cursor)) is not None:
-            _process_single_media(data, content, resolved_media_folder, mime, separate_media, fix_dot_files,
-                                  embed_exif, rename_media, timezone_offset)
+            found = _process_single_media(data, content, resolved_media_folder, mime, separate_media,
+                                          fix_dot_files, embed_exif, rename_media, timezone_offset)
+            if found is not None:
+                looked_up += 1
+                missing += not found
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} media in {convert_time_unit(total_time)}")
+    log_missing_media(missing, looked_up, media_folder, Device.ANDROID)
 
 
 # Helper functions for media processing
@@ -909,7 +916,10 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
 
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
-    """Process a single media file."""
+    """
+    Process a single media file. Returns whether its file exists, or None if the
+    row was skipped or the media was never downloaded.
+    """
     file_path = sanitize_path_join(media_folder, content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
     message = current_chat.get_message(content["message_row_id"]) if current_chat is not None else None
@@ -918,7 +928,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             f"Media ({content['file_path']}) skipped,\n"
             f"message {content['message_row_id']} in "
             f"chat {content['key_remote_jid']} not found")
-        return
+        return None
     # Copy the text data to caption if it is missing. This is done for
     # messages that have no caption, are not meta messages, and have
     # text data in message.data (2 = Audio, 9 = Documents, whose text data is
@@ -935,15 +945,21 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             f"Please report the message type ({message.message_type}) to the developers."
         )
     message.media = True
+    # "media" below marks a missing file for rendering; keep the recorded type for JSON consumers
+    message.original_mime = content["mime_type"]
+
+    # Handle thumbnail
+    if content["thumbnail"] is not None:
+        thumb_path = f"{media_folder}/thumbnails/{b64decode(content['file_hash']).hex()}.png"
+        if not os.path.isfile(thumb_path):
+            with open(thumb_path, "wb") as f:
+                f.write(content["thumbnail"])
+        message.thumb = _to_html_media_path(thumb_path, media_folder)
 
     if file_path is not None and os.path.isfile(file_path):
         # Set mime type
         if content["mime_type"] is None:
-            guess = mime.guess_type(file_path)[0]
-            if guess is not None:
-                message.mime = guess
-            else:
-                message.mime = "application/octet-stream"
+            message.mime = mime.guess_type(file_path)[0] or "application/octet-stream"
         else:
             message.mime = content["mime_type"]
 
@@ -952,7 +968,6 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             if message.mime == "application/octet-stream" or not extension:
                 new_file_path = file_path[:-1]
             else:
-                extension = mime.guess_extension(message.mime)
                 new_file_path = file_path[:-1] + extension
             os.rename(file_path, new_file_path)
             file_path = new_file_path
@@ -985,20 +1000,12 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         else:
             final_path = file_path
         message.data = _to_html_media_path(final_path, media_folder)
+        return True
     else:
         message.data = "The media has not been downloaded" if file_path is None else "The media is missing"
         message.mime = "media"
         message.meta = True
-    # "media" above marks a missing file for rendering; keep the recorded type for JSON consumers
-    message.original_mime = content["mime_type"]
-
-    # Handle thumbnail
-    if content["thumbnail"] is not None:
-        thumb_path = f"{media_folder}/thumbnails/{b64decode(content['file_hash']).hex()}.png"
-        if not os.path.isfile(thumb_path):
-            with open(thumb_path, "wb") as f:
-                f.write(content["thumbnail"])
-        message.thumb = _to_html_media_path(thumb_path, media_folder)
+        return None if file_path is None else False
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):

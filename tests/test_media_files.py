@@ -1,4 +1,5 @@
 import re
+import sqlite3
 import pytest
 from mimetypes import MimeTypes
 from pathlib import Path
@@ -11,7 +12,7 @@ from Whatsapp_Chat_Exporter.utility import Device, _to_html_media_path
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, setup_argument_parser
+from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, validate_args, setup_argument_parser
 
 import sys
 import pytest
@@ -198,6 +199,50 @@ def test_android_media_base_is_not_overwritten_when_already_set(tmp_path: Path):
     assert chat.media_base == "custom_base/"
 
 
+def _ios_media_db(media_items: list[tuple[str, str | None]]) -> sqlite3.Connection:
+    """An iOS message database holding one media item per (message key, local path)."""
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE ZWACHATSESSION (Z_PK, ZCONTACTJID);
+        CREATE TABLE ZWAGROUPMEMBER (Z_PK, ZMEMBERJID);
+        CREATE TABLE ZWAMESSAGE (Z_PK, ZCHATSESSION, ZGROUPMEMBER, ZMESSAGEDATE);
+        CREATE TABLE ZWAMEDIAITEM (ZMESSAGE, ZMEDIALOCALPATH, ZMEDIAURL, ZVCARDSTRING, ZMEDIAKEY, ZTITLE);
+        INSERT INTO ZWACHATSESSION VALUES (1, '123@s.whatsapp.net');
+    """)
+    for key, local_path in media_items:
+        db.execute("INSERT INTO ZWAMESSAGE VALUES (?, 1, NULL, 0)", (key,))
+        db.execute("INSERT INTO ZWAMEDIAITEM VALUES (?, ?, NULL, NULL, NULL, NULL)", (key, local_path))
+    return db
+
+
+def _run_ios_media(data: ChatCollection, media_folder: str | Path, media_items, **options):
+    ios_handler.media(
+        _ios_media_db(media_items), data, str(media_folder), None, (None, None), False, **options
+    )
+
+
+def test_android_missing_media_excludes_undownloaded_media(tmp_path: Path, caplog):
+    store = ChatCollection()
+    chat = ChatStore(Device.ANDROID, "Alice")
+    for row_id in (1, 2, 3):
+        chat.add_message(row_id, Message(from_me=True, timestamp=1700000000, time="12:00",
+                                         key_id=f"k{row_id}", message_type=1))
+    store.add_chat("123@s.whatsapp.net", chat)
+    (tmp_path / "Media").mkdir()
+    (tmp_path / "Media" / "found.jpg").write_bytes(b"jpg")
+    row = {"key_remote_jid": "123@s.whatsapp.net", "mime_type": "image/jpeg",
+           "thumbnail": None, "file_hash": None}
+
+    _run_android_media(str(tmp_path), store, [
+        {**row, "message_row_id": 1, "file_path": "Media/found.jpg"},
+        {**row, "message_row_id": 2, "file_path": "Media/missing.jpg"},
+        {**row, "message_row_id": 3, "file_path": None},
+    ])
+
+    assert "1 of 2 media files were not found" in caplog.text
+
+
 def _run_ios_process(
     media_folder: str | Path,
     *,
@@ -221,19 +266,9 @@ def _run_ios_process(
     data = ChatCollection()
     data.add_chat(chat_id, chat)
 
-    ios_handler.process_media_item(
-        {
-            "ZMEDIALOCALPATH": filename,
-            "ZCONTACTJID": chat_id,
-            "ZMESSAGE": "message-1",
-            "ZVCARDSTRING": None,
-            "ZTITLE": None,
-        },
-        data,
-        str(media_folder),
-        MimeTypes(),
-        separate_media=separate_media,
-        fix_dot_files=fix_dot_files,
+    _run_ios_media(
+        data, media_folder, [("message-1", filename)],
+        separate_media=separate_media, fix_dot_files=fix_dot_files,
     )
     return chat, message
 
@@ -346,19 +381,7 @@ def test_media_base_formats_windows_posix_and_relative_paths():
             patch("os.path.isabs", return_value=is_abs),
             patch("os.path.isfile", return_value=False),
         ):
-            ios_handler.process_media_item(
-                {
-                    "ZMEDIALOCALPATH": "photo.jpg",
-                    "ZCONTACTJID": "123@s.whatsapp.net",
-                    "ZMESSAGE": "message-1",
-                    "ZVCARDSTRING": None,
-                    "ZTITLE": None,
-                },
-                data,
-                media_folder,
-                MimeTypes(),
-                separate_media=False,
-            )
+            _run_ios_media(data, media_folder, [("message-1", "photo.jpg")])
 
         assert chat.media_base == expected
         assert not chat.media_base.startswith("file:////")
@@ -374,6 +397,41 @@ def test_media_base_not_overwritten_when_already_set(tmp_path: Path):
     )
 
     assert chat.media_base == "custom_base/"
+
+
+def test_ios_media_count_skips_items_without_a_local_file(tmp_path: Path, caplog):
+    chat = ChatStore(Device.IOS, "Alice")
+    for key in ("downloaded", "not-downloaded"):
+        chat.add_message(key, Message(from_me=True, timestamp=1700000000, time="12:00", key_id=key))
+    data = ChatCollection()
+    data.add_chat("123@s.whatsapp.net", chat)
+
+    with caplog.at_level(logging.INFO):
+        _run_ios_media(data, tmp_path, [("downloaded", "photo.jpg"), ("not-downloaded", None)])
+
+    assert "Processed 1 media" in caplog.text
+
+
+@pytest.mark.parametrize("absolute", [False, True])
+def test_ios_avatars_are_relative_to_media_base(tmp_path: Path, monkeypatch, absolute):
+    monkeypatch.chdir(tmp_path)
+    media_folder = str(tmp_path / "Shared") if absolute else "Shared"
+    profile = Path(media_folder) / "Media" / "Profile"
+    profile.mkdir(parents=True)
+    (profile / "123-1.jpg").write_bytes(b"jpg")
+    (profile / "123-1.thumb").write_bytes(b"thumb")
+
+    chat = ChatStore(Device.IOS, "Alice", media_folder)
+    data = ChatCollection()
+    data.add_chat("123@s.whatsapp.net", chat)
+    ios_handler.process_contact_avatars(chat, media_folder, "123@s.whatsapp.net")
+    _run_ios_media(data, media_folder, [])
+
+    # A chat without media still needs media_base, or its avatars resolve against the output folder
+    assert chat.media_base.endswith("Shared/")
+    assert chat.my_avatar == "Media/Profile/Photo.jpg"
+    assert chat.their_avatar == "Media/Profile/123-1.jpg"
+    assert chat.their_avatar_thumb == "Media/Profile/123-1.thumb"
 
 
 # vCards
@@ -557,6 +615,14 @@ def test_no_copy_argument_is_available():
     args = setup_argument_parser().parse_args(["--no-copy"])
 
     assert args.no_copy is True
+
+
+def test_contact_database_folder_errors(tmp_path, capsys):
+    parser = setup_argument_parser()
+    args = parser.parse_args(["-i", "--wa", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        validate_args(parser, args)
+    assert "--wa takes the path to the database file" in capsys.readouterr().err
 
 
 def test_handle_media_directory_separated_media_skips_original_tree(tmp_path):
