@@ -647,8 +647,11 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
     message = current_chat.get_message(content["ZMESSAGE"])
     message.media = True
 
-    found = os.path.isfile(file_path)
-    if found:
+    # Add caption if available
+    if content["ZTITLE"] is not None:
+        message.caption = content["ZTITLE"]
+
+    if os.path.isfile(file_path):
         # Set MIME type
         if content["ZVCARDSTRING"] is None:
             guess = mime.guess_type(file_path)[0]
@@ -661,7 +664,6 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
             if message.mime == "application/octet-stream" or not extension:
                 new_file_path = file_path[:-1]
             else:
-                extension = mime.guess_extension(message.mime)
                 new_file_path = file_path[:-1] + extension
             os.rename(file_path, new_file_path)
             file_path = new_file_path
@@ -693,17 +695,13 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
         else:
             final_path = file_path
         message.data = _to_html_media_path(final_path, media_folder)
+        return True
     else:
         # Handle missing media
         message.data = "The media is missing"
         message.mime = "media"
         message.meta = True
-
-    # Add caption if available
-    if content["ZTITLE"] is not None:
-        message.caption = content["ZTITLE"]
-
-    return found
+        return False
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
