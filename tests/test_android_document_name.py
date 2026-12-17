@@ -76,7 +76,7 @@ def test_page_links_the_document_by_its_name(media_folder, tmp_path):
     assert 'class="block text-[#027eb5] underline break-words font-medium" dir="auto">Lease &lt;b&gt;2023&lt;/b&gt;</a>' in page
     assert "contract.pdf\" class=" in page
     # the template's sentence stays; only the link text changes from "here" to the document's name
-    assert "The file cannot be displayed here, however it should be located at</span>" in page
+    assert "File can't be displayed here; check:</span>" in page
     assert "Please sign" in page
 
 
