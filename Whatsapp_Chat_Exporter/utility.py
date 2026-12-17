@@ -897,7 +897,7 @@ def validate_media_folder(media_folder: str, device: Device) -> None:
     logging.warning(MEDIA_FOLDER_HINTS[device])
 
 
-def log_missing_media(missing: int, looked_up: int, media_folder: str, device: Device) -> None:
+def log_missing_media(missing: int, looked_up: int, media_folder: str) -> None:
     """Warn about media files that the database lists but the media folder lacks."""
     if missing == 0:
         return
@@ -905,9 +905,6 @@ def log_missing_media(missing: int, looked_up: int, media_folder: str, device: D
         f"{missing} of {looked_up} media files were not found in {os.path.abspath(media_folder)}. "
         'The output shows them as "The media is missing".'
     )
-    # Most files missing usually means --media points at the wrong folder.
-    if missing * 2 > looked_up:
-        logging.warning(MEDIA_FOLDER_HINTS[device])
 
 
 # Android Specific

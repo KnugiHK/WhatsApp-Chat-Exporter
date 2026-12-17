@@ -636,7 +636,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} media in {convert_time_unit(total_time)}")
-    log_missing_media(missing, total_row_number, media_folder, Device.IOS)
+    log_missing_media(missing, total_row_number, media_folder)
 
 
 def process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files=False,

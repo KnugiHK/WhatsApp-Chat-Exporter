@@ -752,14 +752,15 @@ class TestMediaFolderWarnings:
         assert MEDIA_FOLDER_HINTS[Device.IOS] in caplog.text
 
     def test_missing_media_logs_counts(self, caplog):
-        log_missing_media(3, 100, "WhatsApp", Device.ANDROID)
+        log_missing_media(3, 100, "WhatsApp")
         assert "3 of 100 media files were not found" in caplog.text
         assert MEDIA_FOLDER_HINTS[Device.ANDROID] not in caplog.text
 
-    def test_mostly_missing_media_adds_hint(self, caplog):
-        log_missing_media(60, 100, "WhatsApp", Device.IOS)
-        assert MEDIA_FOLDER_HINTS[Device.IOS] in caplog.text
+    def test_mostly_missing_media_does_not_guess_wrong_folder(self, caplog):
+        log_missing_media(60, 100, "WhatsApp")
+        assert "60 of 100 media files were not found" in caplog.text
+        assert MEDIA_FOLDER_HINTS[Device.IOS] not in caplog.text
 
     def test_no_missing_media_is_silent(self, caplog):
-        log_missing_media(0, 100, "WhatsApp", Device.IOS)
+        log_missing_media(0, 100, "WhatsApp")
         assert caplog.records == []
