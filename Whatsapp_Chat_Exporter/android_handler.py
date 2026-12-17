@@ -950,6 +950,7 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     title = None
     if message.message_type == 9 and not message.meta and message.data:
         title = str(message.data).replace(" <br>", " ").strip() or None
+
     # "media" below marks a missing file for rendering; keep the recorded type for JSON consumers
     message.original_mime = content["mime_type"]
 
@@ -1005,9 +1006,11 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         else:
             final_path = file_path
         message.data = _to_html_media_path(final_path, media_folder)
-        message.file_name = title or os.path.basename(final_path)
+        _, filename = os.path.split(final_path)
+        _, ext = os.path.splitext(filename)
+        message.file_name = title or filename
         message.file_size = os.path.getsize(final_path)
-        message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
+        message.file_type = ext.lstrip(".").upper() or None
         return True
     else:
         message.file_name = title
