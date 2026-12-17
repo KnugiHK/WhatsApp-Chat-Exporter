@@ -406,6 +406,11 @@ def validate_args(parser: ArgumentParser, args) -> None:
             "--wa takes the path to the database file, "
             f"not its folder: {os.path.abspath(args.wa)}"
         )
+    if args.media and os.path.isfile(args.media):
+        parser.error(
+            "--media (-m) takes the path to the media folder, "
+            f"not a file: {os.path.abspath(args.media)}"
+        )
 
     # JSON validation
     if args.json_per_chat and args.json and (
@@ -1044,11 +1049,12 @@ def main():
         process_exported_chat(args, data)
     else:
         # Process Android or iOS data
-        wa_default = False
+        wa_default = media_default = False
         if args.android:
             # Set default media path if not provided
             if args.media is None:
                 args.media = "WhatsApp"
+                media_default = True
 
             # Set default DB paths if not provided
             if args.db is None:
@@ -1073,6 +1079,7 @@ def main():
             # Set default media path if not provided
             if args.media is None:
                 args.media = identifiers.DOMAIN
+                media_default = True
 
             # Extract media from backup if needed
             if args.backup is not None:
@@ -1100,7 +1107,8 @@ def main():
             )
             logging.info(f"Incremental merge completed successfully.")
         else:
-            validate_media_folder(args.media, Device.ANDROID if args.android else Device.IOS)
+            if not media_default:
+                validate_media_folder(args.media, Device.ANDROID if args.android else Device.IOS)
 
             # Process contacts
             process_contacts(args, data, wa_default)
