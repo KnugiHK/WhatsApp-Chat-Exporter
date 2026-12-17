@@ -12,7 +12,7 @@ from Whatsapp_Chat_Exporter.utility import Device, _to_html_media_path
 import logging
 from pathlib import Path
 from types import SimpleNamespace
-from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, process_contacts, setup_argument_parser
+from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, validate_args, setup_argument_parser
 
 import sys
 import pytest
@@ -617,11 +617,12 @@ def test_no_copy_argument_is_available():
     assert args.no_copy is True
 
 
-def test_contact_database_folder_warns(tmp_path, caplog):
-    args = SimpleNamespace(wa=str(tmp_path), android=False)
-    process_contacts(args, ChatCollection())
-    assert "Contact database not found" in caplog.text
-    assert "--wa takes the path to the database file" in caplog.text
+def test_contact_database_folder_errors(tmp_path, capsys):
+    parser = setup_argument_parser()
+    args = parser.parse_args(["-i", "--wa", str(tmp_path)])
+    with pytest.raises(SystemExit):
+        validate_args(parser, args)
+    assert "--wa takes the path to the database file" in capsys.readouterr().err
 
 
 def test_handle_media_directory_separated_media_skips_original_tree(tmp_path):
