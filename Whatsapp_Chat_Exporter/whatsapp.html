@@ -287,12 +287,12 @@
                             </button> -->
                         <!-- <span class="arrow-left"></span> -->
                         {% if previous %}
-                        <a href="./{{ previous }}" target="_self">
+                        <a href="{{ previous }}" target="_self" class="no-base">
                             <span class="arrow-left"></span>
                         </a>
                         {% endif %}
                         {% if next %}
-                        <a href="./{{ next }}" target="_self">
+                        <a href="{{ next }}" target="_self" class="no-base">
                             <span class="arrow-right"></span>
                         </a>
                         {% endif %}
@@ -686,15 +686,12 @@
     });
     </script>
     <script>   
-    // Prevent the <base> tag from affecting links with the class "no-base"
+    // Rewrite the href to prevent the <base> tag from affecting links with any .no-base elements
     document.querySelectorAll('.no-base').forEach(link => {
-        link.addEventListener('click', function(event) {
-        const href = this.getAttribute('href');
-        if (href.startsWith('#')) {
-            window.location.hash = href;
-            event.preventDefault();
+        const originalHref = link.getAttribute('href');
+        if (originalHref && document.baseURI !== document.URL) {
+            link.setAttribute('href', new URL(originalHref, document.URL).href);
         }
-        });
     });
     </script>
 </html>

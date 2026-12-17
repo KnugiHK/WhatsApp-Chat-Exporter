@@ -13,6 +13,7 @@ from markupsafe import Markup, escape
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
+from Whatsapp_Chat_Exporter.utility import log_missing_media
 from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_protobuf_fields
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
@@ -79,13 +80,13 @@ def process_contact_avatars(current_chat, media_folder, contact_id):
     avatars = glob(f"{path}*")
 
     if 0 < len(avatars) <= 1:
-        current_chat.their_avatar = avatars[0]
+        current_chat.their_avatar = _to_html_media_path(avatars[0], media_folder)
     else:
         for avatar in avatars:
             if avatar.endswith(".thumb") and current_chat.their_avatar_thumb is None:
-                current_chat.their_avatar_thumb = avatar
+                current_chat.their_avatar_thumb = _to_html_media_path(avatar, media_folder)
             elif avatar.endswith(".jpg") and current_chat.their_avatar is None:
-                current_chat.their_avatar = avatar
+                current_chat.their_avatar = _to_html_media_path(avatar, media_folder)
 
 
 def get_contact_name(content):
@@ -169,8 +170,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                         "+", "").replace(" ", "").isdigit() if contact_name else True
                     if not is_phone or current_chat.name is None:
                         current_chat.name = contact_name
-                current_chat.my_avatar = os.path.join(
-                    media_folder, "Media/Profile/Photo.jpg")
+                current_chat.my_avatar = "Media/Profile/Photo.jpg"
 
             # Process avatar images
             process_contact_avatars(current_chat, media_folder, contact_id)
@@ -217,6 +217,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
             ZMESSAGEDATE,
             ZTEXT,
             ZMESSAGETYPE,
+            ZGROUPEVENTTYPE,
             ZWAGROUPMEMBER.ZMEMBERJID,
             ZMETADATA,
             ZSTANZAID,
@@ -352,6 +353,71 @@ def _is_edited(message_type, encoded_info):
     return any(field == 7 and wire_type == 'bytes' for field, wire_type, _ in fields)
 
 
+def _member_label(jid, data):
+    """Return a display label for a group member JID."""
+    name = data.get_chat(jid).name if jid in data else None
+    return normalize_phone_label(name or jid.split('@')[0])
+
+
+def _members_added_text(ztext, data):
+    """Format a members-added event whose text is "actor;member,member"."""
+    actor, separator, members = ztext.partition(";")
+    if not separator or not members:
+        return None
+    names = [_member_label(jid, data) for jid in members.split(",")]
+    added = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    return f"{_member_label(actor, data)} added {added}"
+
+
+def _system_message_text(content, sender, is_group_message, data):
+    """Return the text of a known system message stored without text, or None.
+    event (75, 2), (59, 5) are known to exists but we do not know what they are
+    """
+    message_type = content["ZMESSAGETYPE"]
+    event = (message_type, content["ZGROUPEVENTTYPE"])
+
+    # These group events store member IDs in ZTEXT rather than readable text
+    if ztext := content["ZTEXT"]:
+        if not is_group_message:
+            return None
+        match event:
+            case (6, 50):
+                return _members_added_text(ztext, data)
+            case (6, 9):
+                return f"{sender or 'A participant'} changed their phone number"
+            case (6, 2) if ztext.endswith(("@lid", "@s.whatsapp.net")):
+                return f"{_member_label(ztext, data)} was added"
+            case _:
+                return None
+
+    if is_group_message:
+        who = sender or "A participant"
+        if event == (60, 2):
+            return "You sent message history" if content["ZISFROMME"] == 1 else f"{who} sent you message history"
+        return {
+            (10, 58): f"{who} pinned a message",
+            (10, 2): "Messages and calls are end-to-end encrypted",
+            (10, 3): f"Your security code with {who} changed",
+            (10, 36): f"Your security code with {who} changed",
+            (6, 2): f"{who} was added",
+            (6, 3): f"{who} left",
+            (6, 12): f"{who} created this group",
+            (6, 78): "Anyone in this group can invite new members using a group link",
+            (6, 15): f"{who} joined using a group link",
+            (6, 30): f"Message history was shared with {who}",
+        }.get(event)
+
+    if event in ((10, 3), (10, 36)):
+        return f"Your security code with {_member_label(content['ZCONTACTJID'], data)} changed"
+    return {
+        (10, 1): "Missed voice call",
+        (10, 2): "Messages and calls are end-to-end encrypted",
+        (10, 38): "This business changed how it manages this chat",
+        (12, 0): "Waiting for this message",
+        (59, 0): "Voice or video call",
+    }.get(event)
+
+
 def process_message_data(message, content, is_group_message, data, message_map):
     """Process and set message data from content row."""
     # Handle group sender info
@@ -370,7 +436,15 @@ def process_message_data(message, content, is_group_message, data, message_map):
     else:
         message.sender = None
 
-    # Handle metadata messages
+    # Handle system messages that are stored WITHOUT text
+    if content["ZMESSAGETYPE"] in {6, 10, 12, 59, 60}:
+        system_text = _system_message_text(content, message.sender, is_group_message, data)
+        if system_text is not None:
+            message.data = system_text
+            message.meta = True
+            return False
+
+    # Handle system messages that are stored WITH text
     if content["ZMESSAGETYPE"] == 6:
         return process_metadata_message(message, content, is_group_message, data)
 
@@ -425,7 +499,7 @@ def _parse_group_action(ztext, data):
             fallback = None
         entity = name or fallback
 
-        return f"{entity} join the group"
+        return f"{entity} joined the group"
 
     elif ztext.startswith("{") and ztext.endswith("}"):
         try:
@@ -499,7 +573,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         filter_chat[1], False, ["ZWACHATSESSION.ZCONTACTJID", "ZMEMBERJID"], "ZGROUPINFO", "ios")
     date_filter = f'AND ZMESSAGEDATE {filter_date}' if filter_date is not None else ''
 
-    # Get media count
+    # Get media count, with the same conditions as the media query below
     media_count_query = f"""
         SELECT count()
         FROM ZWAMEDIAITEM
@@ -509,7 +583,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
                 ON ZWAMESSAGE.ZCHATSESSION = ZWACHATSESSION.Z_PK
             LEFT JOIN ZWAGROUPMEMBER
                 ON ZWAMESSAGE.ZGROUPMEMBER = ZWAGROUPMEMBER.Z_PK
-        WHERE 1=1
+        WHERE ZMEDIALOCALPATH IS NOT NULL
             {date_filter}
             {chat_filter_include}
             {chat_filter_exclude}
@@ -543,33 +617,39 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     """
     c.execute(media_query)
 
+    # Avatar paths are relative to media_base, so chats without media need it too
+    norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
+    html_media_base = f"file:///{norm_base.lstrip('/')}" if os.path.isabs(norm_base) else norm_base
+    for chat in data._chats.values():
+        if chat.media_base == "":
+            chat.media_base = html_media_base
+
     # Process each media item
     mime = MimeTypes()
+    missing = 0
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := c.fetchone()) is not None:
-            process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files,
-                               embed_exif, rename_media, timezone_offset)
+            if not process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files,
+                                      embed_exif, rename_media, timezone_offset):
+                missing += 1
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} media in {convert_time_unit(total_time)}")
+    log_missing_media(missing, total_row_number, media_folder, Device.IOS)
 
 
 def process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files=False,
                        embed_exif=False, rename_media=False, timezone_offset=0):
-    """Process a single media item."""
+    """Process a single media item. Returns whether its file exists."""
     file_path = f"{media_folder}/Message/{content['ZMEDIALOCALPATH']}"
     current_chat = data.get_chat(content["ZCONTACTJID"])
     message = current_chat.get_message(content["ZMESSAGE"])
     message.media = True
 
-    if current_chat.media_base == "":
-        norm_base = f"{media_folder.replace(os.sep, '/').rstrip('/')}/"
-        if os.path.isabs(norm_base):
-            current_chat.media_base = f"file:///{norm_base.lstrip('/')}"
-        else:
-            current_chat.media_base = norm_base
-    
+    # Add caption if available
+    if content["ZTITLE"] is not None:
+        message.caption = content["ZTITLE"]
 
     if os.path.isfile(file_path):
         # Set MIME type
@@ -584,7 +664,6 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
             if message.mime == "application/octet-stream" or not extension:
                 new_file_path = file_path[:-1]
             else:
-                extension = mime.guess_extension(message.mime)
                 new_file_path = file_path[:-1] + extension
             os.rename(file_path, new_file_path)
             file_path = new_file_path
@@ -616,15 +695,13 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
         else:
             final_path = file_path
         message.data = _to_html_media_path(final_path, media_folder)
+        return True
     else:
         # Handle missing media
         message.data = "The media is missing"
         message.mime = "media"
         message.meta = True
-
-    # Add caption if available
-    if content["ZTITLE"] is not None:
-        message.caption = content["ZTITLE"]
+        return False
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
@@ -672,7 +749,7 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
     # Process each vCard
     with tqdm(total=total_row_number, desc="Processing vCards", unit="vcard", leave=False) as pbar:
         for content in contents:
-            process_vcard_item(content, path, data)
+            process_vcard_item(content, path, data, media_folder)
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
@@ -710,8 +787,11 @@ def _resolve_vcard_path(path: str, base_name: str, vcard_string: str) -> str:
     return candidate
 
 
-def process_vcard_item(content, path, data):
-    """Process a single vCard item."""
+def process_vcard_item(content, path, data, media_folder):
+    """Process a single vCard item.
+
+    The links are relative to media_folder, the pages' <base href>.
+    """
     file_paths = []
     raw_names = content["ZVCARDNAME"]
     vcard_names = (
@@ -740,7 +820,7 @@ def process_vcard_item(content, path, data):
     message = data.get_chat(
         content["ZCONTACTJID"]).get_message(content["ZMESSAGE"])
     for name, file_path in zip(vcard_names, file_paths):
-        link = Markup(f'<a href="{escape(file_path)}">{escape(name)}</a>')
+        link = Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(name)}</a>')
         if message.mime == "text/x-vcard" and message.data:
             message.data = message.data + Markup("<br>") + link
         else:
@@ -753,7 +833,7 @@ def process_vcard_item(content, path, data):
     message.meta = True
 
 
-def calls(db, data, timezone_offset, filter_chat):
+def calls(db, data, timezone_offset, filter_chat, filter_date):
     """Process WhatsApp call records."""
     c = db.cursor()
 
@@ -762,6 +842,7 @@ def calls(db, data, timezone_offset, filter_chat):
         filter_chat[0], True, ["ZGROUPCALLCREATORUSERJIDSTRING"], None, "ios")
     chat_filter_exclude = get_chat_condition(
         filter_chat[1], False, ["ZGROUPCALLCREATORUSERJIDSTRING"], None, "ios")
+    date_filter = f'AND ZDATE {filter_date}' if filter_date is not None else ''
 
     # Get call count
     call_count_query = f"""
@@ -770,6 +851,7 @@ def calls(db, data, timezone_offset, filter_chat):
         WHERE 1=1
             {chat_filter_include}
             {chat_filter_exclude}
+            {date_filter}
     """
     c.execute(call_count_query)
     total_row_number = c.fetchone()[0]
@@ -794,6 +876,7 @@ def calls(db, data, timezone_offset, filter_chat):
         WHERE 1=1
             {chat_filter_include}
             {chat_filter_exclude}
+            {date_filter}
     """
     c.execute(calls_query)
 

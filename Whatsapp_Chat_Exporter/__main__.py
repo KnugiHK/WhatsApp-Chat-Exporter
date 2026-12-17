@@ -13,11 +13,13 @@ import importlib.metadata
 from Whatsapp_Chat_Exporter import android_crypt, exported_handler, android_handler
 from Whatsapp_Chat_Exporter import ios_handler, ios_media_handler
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
-from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt
+from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt, get_call_log_selection
 from Whatsapp_Chat_Exporter.utility import readable_to_bytes, safe_name, bytes_to_readable
 from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, check_update
-from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType
-from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection, check_jid_map
+from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType, FilterType
+from Whatsapp_Chat_Exporter.utility import build_chat_filter, check_jid_map
+from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection
+from Whatsapp_Chat_Exporter.utility import validate_media_folder, Device
 from argparse import ArgumentParser, SUPPRESS
 from datetime import datetime
 from getpass import getpass
@@ -92,11 +94,14 @@ def setup_argument_parser() -> ArgumentParser:
     input_group = parser.add_argument_group('Input Files')
     input_group.add_argument(
         "-w", "--wa", dest="wa", default=None,
-        help="Path to contact database (default: wa.db/ContactsV2.sqlite)"
+        help="Path to the contact database file (default: wa.db/ContactsV2.sqlite)"
     )
     input_group.add_argument(
         "-m", "--media", dest="media", default=None,
-        help="Path to WhatsApp media folder (default: WhatsApp)"
+        help="Path to the WhatsApp media folder. For Android, the folder that holds Media "
+             "(default: WhatsApp). For iOS, the app group folder that holds Message and Media "
+             "(default: AppDomainGroup-group.net.whatsapp.WhatsApp.shared, or "
+             "AppDomainGroup-group.net.whatsapp.WhatsAppSMB.shared with --business)"
     )
     input_group.add_argument(
         "-b", "--backup", dest="backup", default=None,
@@ -201,7 +206,11 @@ def setup_argument_parser() -> ArgumentParser:
     media_group = parser.add_argument_group('Media Handling')
     media_group.add_argument(
         "-c", "--move-media", dest="move_media", default=False, action='store_true',
-        help="Move the media directory to output directory if the flag is set, otherwise copy it"
+        help="Move the media directory to output directory instead of copying it"
+    )
+    media_group.add_argument(
+        "--no-copy", dest="no_copy", default=False, action='store_true',
+        help="Do not copy media into the output directory after export"
     )
     media_group.add_argument(
         "--create-separated-media", dest="separate_media", default=False, action='store_true',
@@ -234,12 +243,22 @@ def setup_argument_parser() -> ArgumentParser:
         help="The date format for the date filter"
     )
     filter_group.add_argument(
-        "--include", dest="filter_chat_include", nargs='*', metavar="phone number",
+        "--include", dest="filter_chat_include", nargs='*', metavar=FilterType.PHONE_NUMBER,
         help="Include chats that match the supplied phone number"
     )
     filter_group.add_argument(
-        "--exclude", dest="filter_chat_exclude", nargs='*', metavar="phone number",
+        "--exclude", dest="filter_chat_exclude", nargs='*', metavar=FilterType.PHONE_NUMBER,
         help="Exclude chats that match the supplied phone number"
+    )
+    filter_group.add_argument(
+        "--include-chat", dest="filter_chat_include_chat", nargs='*', metavar=FilterType.GROUP_NAME,
+        help=("Include group chats whose name matches the supplied name. "
+              "Group identifiers can be filtered with --include instead")
+    )
+    filter_group.add_argument(
+        "--exclude-chat", dest="filter_chat_exclude_chat", nargs='*', metavar=FilterType.GROUP_NAME,
+        help=("Exclude group chats whose name matches the supplied name. "
+              "Group identifiers can be filtered with --exclude instead")
     )
     filter_group.add_argument(
         "--dont-filter-empty", dest="filter_empty", default=True, action='store_false',
@@ -349,6 +368,7 @@ def print_licenses() -> int:
     for candidate in candidates:
         if os.path.isfile(candidate):
             with open(candidate, encoding="utf-8") as licenses_file:
+                sys.stdout.reconfigure(errors="backslashreplace")
                 sys.stdout.write(licenses_file.read())
             return 0
 
@@ -381,6 +401,16 @@ def validate_args(parser: ArgumentParser, args) -> None:
         parser.error("WhatsApp Business is only available on iOS for now.")
     if "??" not in args.headline:
         parser.error("--headline must contain '??' for replacement.")
+    if args.wa and os.path.isdir(args.wa):
+        parser.error(
+            "--wa takes the path to the database file, "
+            f"not its folder: {os.path.abspath(args.wa)}"
+        )
+    if args.media and os.path.isfile(args.media):
+        parser.error(
+            "--media (-m) takes the path to the media folder, "
+            f"not a file: {os.path.abspath(args.media)}"
+        )
 
     # JSON validation
     if args.json_per_chat and args.json and (
@@ -421,12 +451,16 @@ def validate_args(parser: ArgumentParser, args) -> None:
         args.template = "whatsapp_old.html"
 
     # Chat filter validation
-    if args.filter_chat_include is not None and args.filter_chat_exclude is not None:
+    include_filter_used = args.filter_chat_include is not None or args.filter_chat_include_chat is not None
+    exclude_filter_used = args.filter_chat_exclude is not None or args.filter_chat_exclude_chat is not None
+    if include_filter_used and exclude_filter_used:
         parser.error(
             "Chat inclusion and exclusion filters cannot be used together.")
 
     validate_chat_filters(parser, args.filter_chat_include)
     validate_chat_filters(parser, args.filter_chat_exclude)
+    validate_chat_filters(parser, args.filter_chat_include_chat, FilterType.GROUP_NAME)
+    validate_chat_filters(parser, args.filter_chat_exclude_chat, FilterType.GROUP_NAME)
 
     # EXIF dependency validation
     if args.embed_exif:
@@ -440,13 +474,22 @@ def validate_args(parser: ArgumentParser, args) -> None:
             )
 
 
-def validate_chat_filters(parser: ArgumentParser, chat_filter: list[str] | None) -> None:
-    """Validate chat filters to ensure they contain only phone numbers."""
+def validate_chat_filters(
+    parser: ArgumentParser,
+    chat_filter: list[str] | None,
+    filter_type: FilterType = FilterType.PHONE_NUMBER,
+) -> None:
+    """Validate chat filters to ensure they contain only valid identifiers."""
     if chat_filter is not None:
         for chat in chat_filter:
-            if not chat.isnumeric():
+            if filter_type is FilterType.PHONE_NUMBER:
+                valid = chat.isnumeric()
+            else:
+                # non-empty string for group names
+                valid = bool(chat.strip())
+            if not valid:
                 parser.error(
-                    "Enter a phone number in the chat filter. See https://wts.knugi.dev/docs?dest=chat")
+                    f"Enter a {filter_type} in the chat filter. See https://wts.knugi.dev/docs?dest=chat")
 
 
 def process_date_filter(parser: ArgumentParser, args) -> None:
@@ -598,7 +641,7 @@ def handle_decrypt_error(error: int) -> None:
         exit(5)
 
 
-def process_contacts(args, data: ChatCollection) -> None:
+def process_contacts(args, data: ChatCollection, wa_default: bool) -> None:
     """Process contacts from the database."""
     contact_db = args.wa if args.wa else "wa.db" if args.android else "ContactsV2.sqlite"
 
@@ -611,6 +654,11 @@ def process_contacts(args, data: ChatCollection) -> None:
                 android_handler.contacts(db, data, args.enrich_from_vcards)
             else:
                 ios_handler.contacts(db, data)
+    elif not wa_default:
+        logging.warning(
+            "Contact database not found, so some contact names "
+            f"may be missing: {os.path.abspath(contact_db)}"
+        )
 
 
 def process_messages(args, data: ChatCollection) -> None:
@@ -624,13 +672,14 @@ def process_messages(args, data: ChatCollection) -> None:
         )
         exit(6)
 
-    filter_chat = (args.filter_chat_include, args.filter_chat_exclude)
     timing = Timing(args.timezone_offset or None)
 
     with sqlite3.connect(msg_db) as db:
         db.row_factory = sqlite3.Row
         db.text_factory = lambda b: b.decode(
             encoding="utf-8", errors="replace")
+
+        filter_chat = build_chat_filter(db, args)
 
         # Process messages
         if args.android:
@@ -640,6 +689,7 @@ def process_messages(args, data: ChatCollection) -> None:
                             get_transcription_selection(db))
             data.set_system("media_caption_selection",
                             get_media_caption_selection(db))
+            data.set_system("call_log_sql", get_call_log_selection(db))
         else:
             message_handler = ios_handler
 
@@ -668,19 +718,19 @@ def process_messages(args, data: ChatCollection) -> None:
         )
 
         # Process calls
-        process_calls(args, db, data, filter_chat, timing)
+        process_calls(args, db, data, filter_chat, timing, args.filter_date)
 
 
-def process_calls(args, db, data: ChatCollection, filter_chat, timing) -> None:
+def process_calls(args, db, data: ChatCollection, filter_chat, timing, filter_date) -> None:
     """Process call history if available."""
     if args.android:
-        android_handler.calls(db, data, timing, filter_chat)
+        android_handler.calls(db, data, timing, filter_chat, filter_date)
     elif args.ios and args.call_db_ios is not None:
         with sqlite3.connect(args.call_db_ios) as cdb:
             cdb.row_factory = sqlite3.Row
             cdb.text_factory = lambda b: b.decode(
                 encoding="utf-8", errors="replace")
-            ios_handler.calls(cdb, data, timing, filter_chat)
+            ios_handler.calls(cdb, data, timing, filter_chat, filter_date)
 
 
 def _same_directory(a, b) -> bool:
@@ -693,6 +743,10 @@ def _same_directory(a, b) -> bool:
 
 def handle_media_directory(args) -> None:
     """Handle media directory copying or moving."""
+    if args.no_copy and not args.move_media:
+        logging.info("Skipping media copy to output directory (--no-copy)")
+        return
+
     if os.path.isdir(args.media):
         media_destination = args.media
         if os.path.isabs(media_destination):
@@ -995,16 +1049,19 @@ def main():
         process_exported_chat(args, data)
     else:
         # Process Android or iOS data
+        wa_default = media_default = False
         if args.android:
             # Set default media path if not provided
             if args.media is None:
                 args.media = "WhatsApp"
+                media_default = True
 
             # Set default DB paths if not provided
             if args.db is None:
                 args.db = "msgstore.db"
             if args.wa is None:
                 args.wa = "wa.db"
+                wa_default = True
 
             # Decrypt backup if needed
             if args.key is not None:
@@ -1022,6 +1079,7 @@ def main():
             # Set default media path if not provided
             if args.media is None:
                 args.media = identifiers.DOMAIN
+                media_default = True
 
             # Extract media from backup if needed
             if args.backup is not None:
@@ -1037,6 +1095,7 @@ def main():
                 args.db = identifiers.MESSAGE
             if args.wa is None:
                 args.wa = "ContactsV2.sqlite"
+                wa_default = True
 
         if args.incremental_merge:
             incremental_merge(
@@ -1048,8 +1107,11 @@ def main():
             )
             logging.info(f"Incremental merge completed successfully.")
         else:
+            if not media_default:
+                validate_media_folder(args.media, Device.ANDROID if args.android else Device.IOS)
+
             # Process contacts
-            process_contacts(args, data)
+            process_contacts(args, data, wa_default)
 
             # Enrich contacts from vCards if needed
             if args.android and contact_store and not contact_store.is_empty():

@@ -19,7 +19,8 @@ from Whatsapp_Chat_Exporter.utility import (
     get_tailwind_location,
     convert_time_unit,
     get_jid_map_selection,
-    _to_html_media_path
+    _to_html_media_path,
+    log_missing_media
 )
 from Whatsapp_Chat_Exporter.utility import warn_about_large_html_files, _date_from_timestamp, sanitize_path_join
 from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_to_readable, determine_metadata
@@ -58,8 +59,15 @@ def contacts(db, data, enrich_from_vcards):
 
     with tqdm(total=total_row_number, desc="Processing contacts", unit="contact", leave=False) as pbar:
         while (row := _fetch_row_safely(c)) is not None:
-            current_chat = data.add_chat(row["jid"], ChatStore(
-                Device.ANDROID, row["display_name"]))
+            try:
+                current_chat = data.add_chat(row["jid"], ChatStore(
+                    Device.ANDROID, row["display_name"]))
+            except ValueError:
+                logging.warning(
+                    f"The contact ({row['jid']}) has multiple entries in the"
+                    "database, \nwhich is currently not supported. "
+                )
+                continue
             if row["status"] is not None:
                 current_chat.status = row["status"]
             pbar.update(1)
@@ -102,7 +110,8 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
                 filter_chat,
                 data.get_system("transcription_selection"),
                 data.get_system("jid_map_exists"),
-                data.get_system("media_caption_selection")
+                data.get_system("media_caption_selection"),
+                data.get_system("call_log_sql"),
             )
             table_message = True
         except Exception as e:
@@ -262,7 +271,8 @@ def _get_messages_cursor_new(
     filter_chat,
     transcription_selection,
     jid_map_exists,
-    media_caption_selection
+    media_caption_selection,
+    call_log_sql
 ):
     """Get cursor for new database schema."""
     empty_filter = get_cond_for_empty(
@@ -293,6 +303,7 @@ def _get_messages_cursor_new(
                             {group_jid_selection} as group_sender_jid,
                             chat.subject as chat_subject,
                             missed_call_logs.video_call,
+                            {call_log_sql.selection}
                             message.sender_jid_row_id,
                             message_system.action_type,
                             message_system_group.is_me_joined,
@@ -342,6 +353,7 @@ def _get_messages_cursor_new(
                             ON jid_new._id = message_system_number_change.new_jid_row_id
                         LEFT JOIN receipt_user
                             ON receipt_user.message_row_id = message._id
+                        {call_log_sql.join}
                         {get_jid_map_join(jid_map_exists)}
                     WHERE key_remote_jid <> '-1'
                         {empty_filter}
@@ -510,7 +522,15 @@ def _process_metadata_message(message, content, data, table_message):
     message.data = determine_metadata(content, name or fallback)
 
     if message.data is None:
-        if content["video_call"] is not None:  # Missed call
+        if table_message and content["call_result"] is not None:
+            # Call entry in the chat
+            message.meta = True
+            call_type = "video" if content["call_video_call"] else "voice"
+            outcome = _call_outcome(
+                content["call_result"], message.from_me,
+                content["call_duration"], content["call_bytes_transferred"])
+            message.data = f"A {call_type} call was {outcome}"
+        elif content["video_call"] is not None:  # Missed call in other ocasions
             message.meta = True
             if content["video_call"] == 1:
                 message.data = "A video call was missed"
@@ -730,14 +750,20 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
 
     resolved_media_folder = os.path.realpath(media_folder)
 
+    missing = 0
+    looked_up = 0
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := _fetch_row_safely(content_cursor)) is not None:
-            _process_single_media(data, content, resolved_media_folder, mime, separate_media, fix_dot_files,
-                                  embed_exif, rename_media, timezone_offset)
+            found = _process_single_media(data, content, resolved_media_folder, mime, separate_media,
+                                          fix_dot_files, embed_exif, rename_media, timezone_offset)
+            if found is not None:
+                looked_up += 1
+                missing += not found
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} media in {convert_time_unit(total_time)}")
+    log_missing_media(missing, looked_up, media_folder, Device.ANDROID)
 
 
 # Helper functions for media processing
@@ -890,10 +916,19 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
 
 def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
                           embed_exif=False, rename_media=False, timezone_offset=0):
-    """Process a single media file."""
+    """
+    Process a single media file. Returns whether its file exists, or None if the
+    row was skipped or the media was never downloaded.
+    """
     file_path = sanitize_path_join(media_folder, content['file_path'])
     current_chat = data.get_chat(content["key_remote_jid"])
-    message = current_chat.get_message(content["message_row_id"])
+    message = current_chat.get_message(content["message_row_id"]) if current_chat is not None else None
+    if current_chat is None or message is None:
+        logging.warning(
+            f"Media ({content['file_path']}) skipped,\n"
+            f"message {content['message_row_id']} in "
+            f"chat {content['key_remote_jid']} not found")
+        return None
     # Copy the text data to caption if it is missing. This is done for
     # messages that have no caption, are not meta messages, and have
     # text data in message.data (2 = Audio, 9 = Documents, whose text data is
@@ -915,15 +950,21 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
     title = None
     if message.message_type == 9 and not message.meta and message.data:
         title = str(message.data).replace(" <br>", " ").strip() or None
+    # "media" below marks a missing file for rendering; keep the recorded type for JSON consumers
+    message.original_mime = content["mime_type"]
+
+    # Handle thumbnail
+    if content["thumbnail"] is not None:
+        thumb_path = f"{media_folder}/thumbnails/{b64decode(content['file_hash']).hex()}.png"
+        if not os.path.isfile(thumb_path):
+            with open(thumb_path, "wb") as f:
+                f.write(content["thumbnail"])
+        message.thumb = _to_html_media_path(thumb_path, media_folder)
 
     if file_path is not None and os.path.isfile(file_path):
         # Set mime type
         if content["mime_type"] is None:
-            guess = mime.guess_type(file_path)[0]
-            if guess is not None:
-                message.mime = guess
-            else:
-                message.mime = "application/octet-stream"
+            message.mime = mime.guess_type(file_path)[0] or "application/octet-stream"
         else:
             message.mime = content["mime_type"]
 
@@ -932,7 +973,6 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             if message.mime == "application/octet-stream" or not extension:
                 new_file_path = file_path[:-1]
             else:
-                extension = mime.guess_extension(message.mime)
                 new_file_path = file_path[:-1] + extension
             os.rename(file_path, new_file_path)
             file_path = new_file_path
@@ -968,21 +1008,13 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
         message.file_name = title or os.path.basename(final_path)
         message.file_size = os.path.getsize(final_path)
         message.file_type = os.path.splitext(final_path)[1][1:].upper() or None
+        return True
     else:
         message.file_name = title
         message.data = "The media has not been downloaded" if file_path is None else "The media is missing"
         message.mime = "media"
         message.meta = True
-    # "media" above marks a missing file for rendering; keep the recorded type for JSON consumers
-    message.original_mime = content["mime_type"]
-
-    # Handle thumbnail
-    if content["thumbnail"] is not None:
-        thumb_path = f"{media_folder}/thumbnails/{b64decode(content['file_hash']).hex()}.png"
-        if not os.path.isfile(thumb_path):
-            with open(thumb_path, "wb") as f:
-                f.write(content["thumbnail"])
-        message.thumb = _to_html_media_path(thumb_path, media_folder)
+        return None if file_path is None else False
 
 
 def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
@@ -1007,7 +1039,7 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
 
     with tqdm(total=total_row_number, desc="Processing vCards", unit="vcard", leave=False) as pbar:
         for row in rows:
-            _process_vcard_row(row, path, data)
+            _process_vcard_row(row, path, data, media_folder)
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
@@ -1142,8 +1174,11 @@ def _get_vcard_file_path(path: str, file_name: str, vcard: bytes):
     return candidate
 
 
-def _process_vcard_row(row, path, data):
-    """Process a single vCard row and save to file."""
+def _process_vcard_row(row, path, data, media_folder):
+    """Process a single vCard row and save to file.
+
+    The link is relative to media_folder, the pages' <base href>.
+    """
     media_name = row["media_name"] if row["media_name"] is not None else "Undefined vCard File"
     file_name = "".join(x for x in media_name if x.isalnum())
     file_name = file_name.encode('utf-8')[:230].decode('utf-8', 'ignore')
@@ -1160,7 +1195,7 @@ def _process_vcard_row(row, path, data):
         logging.warning(
             f"vCard skipped, message {row['message_row_id']} in chat {row['key_remote_jid']} not found")
         return
-    link = Markup(f'<a href="{escape(file_path)}">{escape(media_name)}</a>')
+    link = Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(media_name)}</a>')
     if message.mime == "text/x-vcard" and message.data:
         # A message can carry several vCards; list them all
         message.data = message.data + Markup("<br>") + link
@@ -1173,7 +1208,7 @@ def _process_vcard_row(row, path, data):
     message.meta = True
 
 
-def calls(db, data, timezone_offset, filter_chat):
+def calls(db, data, timezone_offset, filter_chat, filter_date):
     """Process call logs from WhatsApp database."""
     c = db.cursor()
 
@@ -1183,9 +1218,9 @@ def calls(db, data, timezone_offset, filter_chat):
     # but not the other way around. This is because legacy query is
     # more simple and less likely to have issues with missing tables/columns.
     try:
-        total_row_number = _get_calls_count_modern(c, filter_chat)
+        total_row_number = _get_calls_count_modern(c, filter_chat, filter_date)
     except sqlite3.OperationalError as e:
-        total_row_number = _get_calls_count_legacy(c, filter_chat)
+        total_row_number = _get_calls_count_legacy(c, filter_chat, filter_date)
     if total_row_number == 0:
         return
 
@@ -1196,9 +1231,9 @@ def calls(db, data, timezone_offset, filter_chat):
     # Again, we try modern query first and fallback to legacy if it fails,
     # for the same reasons as above.
     try:
-        calls_data = _fetch_calls_data_modern(c, filter_chat)
+        calls_data = _fetch_calls_data_modern(c, filter_chat, filter_date)
     except sqlite3.OperationalError as e:
-        calls_data = _fetch_calls_data_legacy(c, filter_chat)
+        calls_data = _fetch_calls_data_legacy(c, filter_chat, filter_date)
 
     # Create a chat store for all calls
     chat = ChatStore(Device.ANDROID, "WhatsApp Calls")
@@ -1216,7 +1251,7 @@ def calls(db, data, timezone_offset, filter_chat):
         f"Processed {total_row_number} calls in {convert_time_unit(total_time)}")
 
 
-def _get_calls_count_legacy(c, filter_chat):
+def _get_calls_count_legacy(c, filter_chat, filter_date):
     """Get the count of call records that match the filter."""
 
     # Build the filter conditions
@@ -1224,6 +1259,7 @@ def _get_calls_count_legacy(c, filter_chat):
         filter_chat[0], True, ["key_remote_jid"])
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid"])
+    date_filter = f'AND timestamp {filter_date}' if filter_date is not None else ''
 
     query = f"""SELECT count(),
                 jid.raw_string as key_remote_jid
@@ -1234,12 +1270,13 @@ def _get_calls_count_legacy(c, filter_chat):
                     ON call_log.jid_row_id = chat.jid_row_id
             WHERE 1=1
                 {include_filter}
-                {exclude_filter}"""
+                {exclude_filter}
+                {date_filter}"""
     c.execute(query)
     return c.fetchone()[0]
 
 
-def _get_calls_count_modern(c, filter_chat):
+def _get_calls_count_modern(c, filter_chat, filter_date):
     """Get the count of call records that match the filter."""
 
     # Build the filter conditions
@@ -1247,6 +1284,7 @@ def _get_calls_count_modern(c, filter_chat):
         filter_chat[0], True, ["key_remote_jid"])
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid"])
+    date_filter = f'AND timestamp {filter_date}' if filter_date is not None else ''
 
     query = f"""SELECT count(),
                 COALESCE(lid_global.raw_string, jid.raw_string) as key_remote_jid
@@ -1261,12 +1299,13 @@ def _get_calls_count_modern(c, filter_chat):
                     ON jid_map_global.jid_row_id = lid_global._id
             WHERE 1=1
                 {include_filter}
-                {exclude_filter}"""
+                {exclude_filter}
+                {date_filter}"""
     c.execute(query)
     return c.fetchone()[0]
 
 
-def _fetch_calls_data_legacy(c, filter_chat):
+def _fetch_calls_data_legacy(c, filter_chat, filter_date):
     """Fetch call data from the database."""
 
     # Build the filter conditions
@@ -1274,6 +1313,7 @@ def _fetch_calls_data_legacy(c, filter_chat):
         filter_chat[0], True, ["key_remote_jid"])
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid"])
+    date_filter = f'AND timestamp {filter_date}' if filter_date is not None else ''
 
     query = f"""SELECT call_log._id,
                     jid.raw_string as key_remote_jid,
@@ -1292,12 +1332,13 @@ def _fetch_calls_data_legacy(c, filter_chat):
                     ON call_log.jid_row_id = chat.jid_row_id
             WHERE 1=1
                 {include_filter}
-                {exclude_filter}"""
+                {exclude_filter}
+                {date_filter}"""
     c.execute(query)
     return c
 
 
-def _fetch_calls_data_modern(c, filter_chat):
+def _fetch_calls_data_modern(c, filter_chat, filter_date):
     """Fetch call data from the database."""
 
     # Build the filter conditions
@@ -1305,6 +1346,7 @@ def _fetch_calls_data_modern(c, filter_chat):
         filter_chat[0], True, ["key_remote_jid"])
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid"])
+    date_filter = f'AND timestamp {filter_date}' if filter_date is not None else ''
 
     query = f"""SELECT call_log._id,
                     COALESCE(lid_global.raw_string, jid.raw_string) as key_remote_jid,
@@ -1327,7 +1369,8 @@ def _fetch_calls_data_modern(c, filter_chat):
                     ON jid_map_global.jid_row_id = lid_global._id
             WHERE 1=1
                 {include_filter}
-                {exclude_filter}"""
+                {exclude_filter}
+                {date_filter}"""
     c.execute(query)
     return c
 
@@ -1371,24 +1414,28 @@ def _construct_call_description(content, call):
         f"call {'to' if call.from_me else 'from'} "
         f"{call.sender} was "
     )
+    outcome = _call_outcome(
+        content['call_result'], call.from_me, content['duration'], content['bytes_transferred'])
+    return f"{description}{outcome}."
 
-    if content['call_result'] in (0, 4, 7):
-        description += "cancelled." if call.from_me else "missed."
-    elif content['call_result'] == 2:
-        description += "not answered." if call.from_me else "missed."
-    elif content['call_result'] == 3:
-        description += "unavailable."
-    elif content['call_result'] == 5:
-        call_time = convert_time_unit(content['duration'])
-        call_bytes = bytes_to_readable(content['bytes_transferred'])
-        description += (
+
+def _call_outcome(call_result, from_me, duration, bytes_transferred):
+    """Describe how a call ended, e.g. "missed" or "initiated and lasted for ..."."""
+    if call_result in (0, 4, 7):
+        return "cancelled" if from_me else "missed"
+    elif call_result == 2:
+        return "not answered" if from_me else "missed"
+    elif call_result == 3:
+        return "unavailable"
+    elif call_result == 5:
+        call_time = convert_time_unit(duration)
+        call_bytes = bytes_to_readable(bytes_transferred)
+        return (
             f"initiated and lasted for {call_time} "
-            f"with {call_bytes} data transferred."
+            f"with {call_bytes} data transferred"
         )
     else:
-        description += "in an unknown state."
-
-    return description
+        return "in an unknown state"
 
 
 def polls(db, data, date_filter, chat_filter, empty_filter):
@@ -1536,6 +1583,27 @@ def _generate_paginated_chat(
 
     last_msg = current_chat.get_last_message().key_id
 
+    def render_page(page, messages, is_last):
+        """Write one page; a chat that fits on one page keeps its plain file name."""
+        if is_last and page == 1:
+            output_file_name = f"{output_folder}/{safe_file_name}.html"
+        else:
+            output_file_name = f"{output_folder}/{safe_file_name}-{page}.html"
+        rendering(
+            output_file_name,
+            template,
+            name,
+            messages,
+            contact,
+            w3css,
+            tailwindcss,
+            embed_css,
+            current_chat,
+            headline,
+            next=False if is_last else f"{safe_file_name}-{page + 1}.html",
+            previous=f"{safe_file_name}-{page - 1}.html" if page > 1 else False
+        )
+
     for message in current_chat.values():
         # Calculate message size
         if message.data is not None and not message.meta and not message.media:
@@ -1545,46 +1613,15 @@ def _generate_paginated_chat(
 
         if current_size > maximum_size:
             # Create a new page
-            output_file_name = f"{output_folder}/{safe_file_name}-{current_page}.html"
-            rendering(
-                output_file_name,
-                template,
-                name,
-                render_box,
-                contact,
-                w3css,
-                tailwindcss,
-                embed_css,
-                current_chat,
-                headline,
-                next=f"{safe_file_name}-{current_page + 1}.html",
-                previous=f"{safe_file_name}-{current_page - 1}.html" if current_page > 1 else False
-            )
+            render_page(current_page, render_box, is_last=False)
             render_box = [message]
             current_size = 0
             current_page += 1
         else:
             render_box.append(message)
-            if message.key_id == last_msg:
-                # Last message, create final page
-                if current_page == 1:
-                    output_file_name = f"{output_folder}/{safe_file_name}.html"
-                else:
-                    output_file_name = f"{output_folder}/{safe_file_name}-{current_page}.html"
-                rendering(
-                    output_file_name,
-                    template,
-                    name,
-                    render_box,
-                    contact,
-                    w3css,
-                    tailwindcss,
-                    embed_css,
-                    current_chat,
-                    headline,
-                    False,
-                    previous=f"{safe_file_name}-{current_page - 1}.html"
-                )
+        if message.key_id == last_msg:
+            # Last message, create final page (also when it started a new page)
+            render_page(current_page, render_box, is_last=True)
 
 
 def create_txt(data, output):
@@ -1672,8 +1709,8 @@ def _format_message_for_txt(message, contact):
 
     # Handle different message types
     if message.media and ("/" in message.mime or message.mime == "media"):
-        if message.data == "The media is missing":
-            message_text = "<The media is missing>"
+        if message.data in ("The media is missing", "The media has not been downloaded"):
+            message_text = f"<{message.data}>"
         else:
             message_text = f"<media file in {message.data}>"
     else:

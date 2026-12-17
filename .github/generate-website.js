@@ -290,11 +290,14 @@ const generateHTML = (content) =>
             background-color: var(--primary-color);
             color: white;
             padding: 10px 20px;
+            border: 0;
             border-radius: 4px;
             text-decoration: none;
+            font: inherit;
             font-weight: 500;
             transition: background-color 0.3s ease;
             margin: 5px;
+            cursor: pointer;
         }
         
         .btn:hover {
@@ -347,6 +350,152 @@ const generateHTML = (content) =>
             margin-bottom: 20px;
             background-color: #fff;
         }
+
+        .download-dialog {
+            width: min(460px, calc(100% - 32px));
+            max-width: none;
+            max-height: calc(100% - 32px);
+            margin: auto;
+            padding: 24px;
+            border: 0;
+            border-radius: 8px;
+            color: var(--text-color);
+            box-shadow: 0 12px 40px rgba(0, 0, 0, 0.2);
+        }
+
+        .download-dialog::backdrop {
+            background: rgba(0, 0, 0, 0.45);
+        }
+
+        .download-dialog h2 {
+            margin: 0 0 4px;
+            padding: 0;
+            border: 0;
+            font-size: 1.5rem;
+        }
+
+        .download-dialog .help-text {
+            margin-bottom: 18px;
+        }
+
+        .download-options {
+            border: 0;
+            margin: 0 0 18px;
+        }
+
+        .download-options legend {
+            margin-bottom: 8px;
+            font-weight: 500;
+        }
+
+        .download-choice-list {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 8px;
+        }
+
+        .download-choice-list.architectures {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+
+        .download-choice {
+            position: relative;
+        }
+
+        .download-choice input {
+            position: absolute;
+            opacity: 0;
+        }
+
+        .download-choice span {
+            display: block;
+            padding: 9px 5px;
+            border: 1px solid var(--border-color);
+            border-radius: 5px;
+            text-align: center;
+            cursor: pointer;
+        }
+
+        .download-choice input:checked + span {
+            border-color: var(--primary-color);
+            background-color: var(--primary-color);
+            color: white;
+        }
+
+        .download-choice input:focus-visible + span {
+            outline: 3px solid rgba(18, 140, 126, 0.35);
+            outline-offset: 2px;
+        }
+
+        .download-dialog-footer {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding-top: 16px;
+            border-top: 1px solid var(--border-color);
+        }
+
+        .download-dialog-footer p {
+            margin: 0;
+            font-size: 0.85rem;
+        }
+
+        .download-dialog-actions {
+            display: flex;
+            flex-shrink: 0;
+            gap: 8px;
+        }
+
+        .download-dialog-actions .btn {
+            margin: 0;
+            cursor: pointer;
+        }
+
+        .download-progress {
+            min-height: 260px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+        }
+
+        .download-progress[hidden] {
+            display: none;
+        }
+
+        .download-spinner {
+            width: 40px;
+            height: 40px;
+            margin-bottom: 16px;
+            border: 3px solid var(--border-color);
+            border-top-color: var(--primary-color);
+            border-radius: 50%;
+            animation: download-spin 0.8s linear infinite;
+        }
+
+        @keyframes download-spin {
+            to {
+                transform: rotate(360deg);
+            }
+        }
+
+        .download-progress p {
+            margin: 0 0 8px;
+            color: var(--light-text);
+        }
+
+        @media (max-width: 420px) {
+            .download-dialog {
+                padding: 20px;
+            }
+
+            .download-dialog-footer {
+                align-items: flex-start;
+                flex-direction: column;
+            }
+        }
         
         @media (max-width: 768px) {
             header {
@@ -379,6 +528,7 @@ const generateHTML = (content) =>
             </div>
             <p class="tagline">A customizable Android and iPhone Whatsapp database parser that will give you the history of your Whatsapp conversations in HTML and JSON</p>
             <div class="action-buttons">
+                <button type="button" class="btn btn-secondary" id="open-download-dialog"><i class="fas fa-download"></i> Download</button>
                 <a href="https://github.com/KnugiHK/WhatsApp-Chat-Exporter" class="btn"><i class="fab fa-github"></i> GitHub</a>
                 <a href="https://pypi.org/project/whatsapp-chat-exporter/" class="btn btn-secondary"><i class="fab fa-python"></i> PyPI</a>
             </div>
@@ -452,6 +602,55 @@ const generateHTML = (content) =>
             <p><small>Last updated: ${new Date().toLocaleDateString()}</small></p>
         </div>
     </footer>
+
+    <dialog class="download-dialog" id="download-dialog" aria-labelledby="download-dialog-title">
+        <h2 id="download-dialog-title">Download WhatsApp Chat Exporter</h2>
+        <p class="help-text">Select your preferred operating system and architecture.</p>
+        <form id="download-form">
+            <fieldset class="download-options">
+                <legend>Operating System</legend>
+                <div class="download-choice-list">
+                    <label class="download-choice">
+                        <input type="radio" name="platform" value="windows" checked>
+                        <span>Windows</span>
+                    </label>
+                    <label class="download-choice">
+                        <input type="radio" name="platform" value="macos">
+                        <span>macOS</span>
+                    </label>
+                    <label class="download-choice">
+                        <input type="radio" name="platform" value="linux">
+                        <span>Linux</span>
+                    </label>
+                </div>
+            </fieldset>
+            <fieldset class="download-options">
+                <legend>Architecture</legend>
+                <div class="download-choice-list architectures">
+                    <label class="download-choice">
+                        <input type="radio" name="architecture" value="x64" checked>
+                        <span>x64 (64-bit)</span>
+                    </label>
+                    <label class="download-choice">
+                        <input type="radio" name="architecture" value="arm64">
+                        <span>ARM64</span>
+                    </label>
+                </div>
+            </fieldset>
+            <div class="download-dialog-footer">
+                <p class="help-text">Looking for an older version?<br><a href="https://github.com/KnugiHK/WhatsApp-Chat-Exporter/releases">See all releases</a></p>
+                <div class="download-dialog-actions">
+                    <button type="button" class="btn btn-secondary" id="close-download-dialog">Cancel</button>
+                    <a class="btn" id="download-link" href="https://github.com/KnugiHK/WhatsApp-Chat-Exporter/releases/latest/download/wtsexporter_win_x64.exe">Download</a>
+                </div>
+            </div>
+        </form>
+        <div class="download-progress" id="download-progress" aria-live="polite" aria-busy="true" hidden>
+            <span class="download-spinner" aria-hidden="true"></span>
+            <p>Connecting to GitHub Releases...</p>
+            <p>Your download will start shortly.</p>
+        </div>
+    </dialog>
     
     <script>
         // Simple script to handle smooth scrolling for anchor links
@@ -469,6 +668,48 @@ const generateHTML = (content) =>
                     });
                 }
             });
+        });
+
+        const downloadDialog = document.getElementById('download-dialog');
+        const downloadLink = document.getElementById('download-link');
+        const downloadForm = document.getElementById('download-form');
+        const downloadProgress = document.getElementById('download-progress');
+        const downloadAssets = {
+            windows: { x64: 'wtsexporter_win_x64.exe', arm64: 'wtsexporter_win_arm64.exe' },
+            macos: { x64: 'wtsexporter_macos_x64', arm64: 'wtsexporter_macos_arm64' },
+            linux: { x64: 'wtsexporter_linux_x64', arm64: 'wtsexporter_linux_arm64' }
+        };
+        let downloadStatusTimer;
+        let downloadCloseTimer;
+
+        document.getElementById('open-download-dialog').addEventListener('click', () => {
+            downloadDialog.showModal();
+        });
+
+        document.getElementById('close-download-dialog').addEventListener('click', () => {
+            downloadDialog.close();
+        });
+
+        downloadDialog.addEventListener('close', () => {
+            window.clearTimeout(downloadStatusTimer);
+            window.clearTimeout(downloadCloseTimer);
+            downloadForm.hidden = false;
+            downloadProgress.hidden = true;
+        });
+
+        downloadLink.addEventListener('click', () => {
+            downloadStatusTimer = window.setTimeout(() => {
+                downloadForm.hidden = true;
+                downloadProgress.hidden = false;
+                downloadCloseTimer = window.setTimeout(() => downloadDialog.close(), 2000);
+            }, 0);
+        });
+
+        document.getElementById('download-form').addEventListener('change', () => {
+            const platform = document.querySelector('input[name="platform"]:checked').value;
+            const architecture = document.querySelector('input[name="architecture"]:checked').value;
+            const filename = downloadAssets[platform][architecture];
+            downloadLink.href = 'https://github.com/KnugiHK/WhatsApp-Chat-Exporter/releases/latest/download/' + filename;
         });
     </script>
 </body>

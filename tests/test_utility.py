@@ -521,9 +521,63 @@ class TestGetChatCondition:
         """Test with special characters in filter values"""
         result = get_chat_condition(["test@example.com"], True, ["email"])
         assert result == "AND ( email LIKE '%test@example.com%')"
-        
+
         result = get_chat_condition(["user-name"], True, ["username"])
         assert result == "AND ( username LIKE '%user-name%')"
+
+    def test_include_group_only_android(self):
+        """Test a group-only entry with the Android platform"""
+        result = get_chat_condition(
+            [("987654321-987654321", True)], True, ["phone", "name"], "jid", "android")
+        assert result == "AND ( (phone LIKE '%987654321-987654321%' AND jid.type == 1))"
+
+    def test_include_group_only_ios(self):
+        """Test a group-only entry with the iOS platform"""
+        result = get_chat_condition(
+            [("chat123456789012345678", True)], True, ["phone", "name"], "jid", "ios")
+        assert result == "AND ( (phone LIKE '%chat123456789012345678%' AND jid IS NOT NULL))"
+
+    def test_exclude_group_only_android(self):
+        """Test excluding with a group-only entry"""
+        result = get_chat_condition(
+            [("987654321", True)], False, ["phone", "name"], "jid", "android")
+        assert result == "AND ( NOT (phone LIKE '%987654321%' AND jid.type == 1))"
+
+    def test_exclude_group_only_ios(self):
+        """Test excluding with a group-only entry on iOS"""
+        result = get_chat_condition(
+            [("chat123456789012345678", True)], False, ["phone", "name"], "jid", "ios")
+        assert result == "AND ( NOT (phone LIKE '%chat123456789012345678%' AND jid IS NOT NULL))"
+
+    def test_mixed_phone_and_group_entries_include(self):
+        """Test plain and group-only entries combined in an include filter"""
+        result = get_chat_condition(
+            ["1234567890", ("987654321", True)], True, ["phone", "name"], "jid", "android")
+        assert result == ("AND ( phone LIKE '%1234567890%'"
+                          " OR (name LIKE '%1234567890%' AND jid.type == 1)"
+                          " OR (phone LIKE '%987654321%' AND jid.type == 1))")
+
+    def test_mixed_phone_and_group_entries_exclude(self):
+        """Test plain and group-only entries combined in an exclude filter"""
+        result = get_chat_condition(
+            ["1234567890", ("987654321", True)], False, ["phone", "name"], "jid", "android")
+        assert result == ("AND ( phone NOT LIKE '%1234567890%'"
+                          " AND (name NOT LIKE '%1234567890%' AND jid.type == 1)"
+                          " AND NOT (phone LIKE '%987654321%' AND jid.type == 1))")
+
+    def test_group_only_entries_skipped_without_group_context(self):
+        """Group-only entries must be skipped when the query cannot identify groups"""
+        result = get_chat_condition([("987654321", True)], True, ["phone"])
+        assert result == ""
+
+        result = get_chat_condition([("987654321", True)], False, ["phone"])
+        assert result == ""
+
+    def test_group_only_entries_skipped_among_plain_entries(self):
+        """A skipped group-only entry must not corrupt the remaining conditions"""
+        result = get_chat_condition(
+            [("987654321", True), "1234567890"], True, ["phone"])
+        assert result == "AND ( phone LIKE '%1234567890%')"
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="TZ environment variable requires time.tzset")
 @pytest.mark.parametrize("tz, expected", [
@@ -672,3 +726,40 @@ class TestSanitizePathJoin:
 
         assert sanitize_path_join(base_with_slash, "subdir/file.txt") == os.path.join(base, "subdir", "file.txt")
 
+
+
+class TestMediaFolderWarnings:
+    def test_valid_folders_pass_silently(self, tmp_path, caplog):
+        (tmp_path / "ios" / "Message" / "Media").mkdir(parents=True)
+        (tmp_path / "ios-profile-only" / "Media" / "Profile").mkdir(parents=True)
+        (tmp_path / "android" / "Media").mkdir(parents=True)
+        validate_media_folder(str(tmp_path / "ios"), Device.IOS)
+        validate_media_folder(str(tmp_path / "ios-profile-only"), Device.IOS)
+        validate_media_folder(str(tmp_path / "android"), Device.ANDROID)
+        assert caplog.records == []
+
+    def test_missing_folder_warns(self, tmp_path, caplog):
+        validate_media_folder(str(tmp_path / "absent"), Device.ANDROID)
+        assert "does not exist" in caplog.text
+        assert MEDIA_FOLDER_HINTS[Device.ANDROID] in caplog.text
+
+    def test_ios_message_media_folder_warns(self, tmp_path, caplog):
+        # Message/Media itself is the usual wrong --media value for iOS
+        media = tmp_path / "Message" / "Media"
+        media.mkdir(parents=True)
+        validate_media_folder(str(media), Device.IOS)
+        assert "has no Message/Media or Media/Profile folder" in caplog.text
+        assert MEDIA_FOLDER_HINTS[Device.IOS] in caplog.text
+
+    def test_missing_media_logs_counts(self, caplog):
+        log_missing_media(3, 100, "WhatsApp", Device.ANDROID)
+        assert "3 of 100 media files were not found" in caplog.text
+        assert MEDIA_FOLDER_HINTS[Device.ANDROID] not in caplog.text
+
+    def test_mostly_missing_media_adds_hint(self, caplog):
+        log_missing_media(60, 100, "WhatsApp", Device.IOS)
+        assert MEDIA_FOLDER_HINTS[Device.IOS] in caplog.text
+
+    def test_no_missing_media_is_silent(self, caplog):
+        log_missing_media(0, 100, "WhatsApp", Device.IOS)
+        assert caplog.records == []

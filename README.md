@@ -42,7 +42,7 @@ After you obtain your WhatsApp database, copy the WhatsApp database and media fo
 
 And now, you should have something like this in the working directory.
 
-![Android folder structure](imgs/android_structure.png)
+![Android folder structure](https://raw.githubusercontent.com/KnugiHK/WhatsApp-Chat-Exporter/main/imgs/android_structure.png)
 #### Extracting
 Simply invoke the following command from shell.
 ```sh
@@ -72,7 +72,7 @@ Place the decryption key file (key) and the encrypted WhatsApp Backup (msgstore.
 
 And now, you should have something like this in the working directory.
 
-![Android folder structure with WhatsApp Backup](imgs/android_structure_backup.png)
+![Android folder structure with WhatsApp Backup](https://raw.githubusercontent.com/KnugiHK/WhatsApp-Chat-Exporter/main/imgs/android_structure_backup.png)
 #### Extracting
 Simply invoke the following command from shell.
 ```sh
@@ -93,7 +93,7 @@ If you do not have the 32 bytes hex key (64 hexdigits), place the decryption key
 
 Now, you should have something like this in the working directory (if you do not have 32 bytes hex key).
 
-![Android folder structure with WhatsApp Crypt15 Backup](imgs/android_structure_backup_crypt15.png)
+![Android folder structure with WhatsApp Crypt15 Backup](https://raw.githubusercontent.com/KnugiHK/WhatsApp-Chat-Exporter/main/imgs/android_structure_backup_crypt15.png)
 ##### Extracting
 If you do not have 32 bytes hex key but have the key file available, simply invoke the following command from shell.
 ```sh
@@ -138,7 +138,7 @@ wtsexporter -i -b ~/Library/Application\ Support/MobileSync/Backup/[device id]
 ## Results
 After extracting, you will get this:
 
-![Private Message](imgs/pm.png)
+![Private Message](https://raw.githubusercontent.com/KnugiHK/WhatsApp-Chat-Exporter/main/imgs/pm.png)
 
 
 ## Working with Business

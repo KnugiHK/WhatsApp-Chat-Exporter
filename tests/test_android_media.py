@@ -1,11 +1,22 @@
 import sqlite3
 from mimetypes import MimeTypes
-
 import pytest
-
 from Whatsapp_Chat_Exporter.android_handler import _process_single_media, _process_single_message
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
 from Whatsapp_Chat_Exporter.utility import Device, JidType, get_media_caption_selection
+
+from unittest.mock import patch
+from Whatsapp_Chat_Exporter import android_handler
+from Whatsapp_Chat_Exporter.data_model import ChatCollection
+
+from mimetypes import MimeTypes
+import pytest
+from Whatsapp_Chat_Exporter.android_handler import _process_single_media
+from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message
+from Whatsapp_Chat_Exporter.utility import Device
+
+
+# Android media captions
 
 CHAT = "15550001111@s.whatsapp.net"
 
@@ -135,3 +146,76 @@ def test_media_caption_selection(columns, expected):
     db = sqlite3.connect(":memory:")
     db.execute(f"CREATE TABLE message_media ({columns})")
     assert get_media_caption_selection(db) == expected
+
+# Android media first-row handling
+
+"""The first row of the media query must be processed like the others."""
+
+
+
+class FakeCursor:
+    def __init__(self, rows):
+        self.rows = list(rows)
+
+    def fetchone(self):
+        return self.rows.pop(0) if self.rows else None
+
+
+class FakeDb:
+    def cursor(self):
+        return None
+
+
+def test_media_processes_every_row_including_the_first(tmp_path):
+    rows = [{"message_row_id": 1}, {"message_row_id": 2}, {"message_row_id": 3}]
+    seen = []
+    with patch.object(android_handler, "_get_media_count", return_value=len(rows)), \
+            patch.object(android_handler, "_get_media_cursor_legacy", return_value=FakeCursor(rows)), \
+            patch.object(android_handler, "_process_single_media",
+                         side_effect=lambda data, content, *a, **k: seen.append(content["message_row_id"])):
+        android_handler.media(FakeDb(), ChatCollection(), str(tmp_path), None, (None, None), None)
+    assert seen == [1, 2, 3]
+
+# Android media MIME handling
+
+CHAT_JID = "15550001111@s.whatsapp.net"
+
+
+def _run(tmp_path, file_exists, file_path="Media/IMG-1.jpg"):
+    (tmp_path / "Media").mkdir()
+    if file_exists:
+        (tmp_path / "Media" / "IMG-1.jpg").write_bytes(b"\xff\xd8\xff")
+    data = ChatCollection()
+    chat = data.add_chat(CHAT_JID, ChatStore(Device.ANDROID))
+    chat.add_message(1, Message(from_me=False, timestamp=1700000000, time=1700000000, key_id="1"))
+    content = {"file_path": file_path, "key_remote_jid": CHAT_JID, "message_row_id": 1,
+               "mime_type": "image/jpeg", "thumbnail": None, "file_hash": None}
+    _process_single_media(data, content, str(tmp_path), MimeTypes(), separate_media=False)
+    return chat.get_message(1)
+
+
+def test_missing_file_keeps_marker_and_recorded_type(tmp_path):
+    message = _run(tmp_path, file_exists=False)
+    assert message.mime == "media"
+    assert message.data == "The media is missing"
+    assert message.original_mime == "image/jpeg"
+
+
+@pytest.mark.parametrize("file_path", [None, ""])
+def test_media_without_file_path_is_missing(tmp_path, file_path):
+    # A media row with no file_path (e.g. never downloaded) is shown as missing, not a crash
+    message = _run(tmp_path, file_exists=False, file_path=file_path)
+    assert message.mime == "media"
+    assert message.data == "The media has not been downloaded"
+    assert message.original_mime == "image/jpeg"
+
+
+def test_existing_file(tmp_path):
+    message = _run(tmp_path, file_exists=True)
+    assert message.mime == "image/jpeg"
+    assert message.original_mime == "image/jpeg"
+
+
+def test_original_mime_survives_json_round_trip(tmp_path):
+    message = _run(tmp_path, file_exists=False)
+    assert Message.from_json(message.to_json()).original_mime == "image/jpeg"

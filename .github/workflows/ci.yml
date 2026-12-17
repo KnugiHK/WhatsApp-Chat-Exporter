@@ -51,10 +51,14 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install .[all] pytest nuitka
+          pip install .[all] nuitka --group dev
+
+      - name: Set Windows timezone to UTC
+        if: runner.os == 'Windows'
+        run: tzutil /s "UTC"
 
       - name: Run pytest
         env:
           PYTHONUTF8: ${{ matrix.python_utf8 || '0' }} 
-          TZ: UTC 
+          TZ: UTC
         run: pytest

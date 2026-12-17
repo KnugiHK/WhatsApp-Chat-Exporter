@@ -18,7 +18,7 @@ from enum import IntEnum
 from tqdm import tqdm
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
 from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
-from typing import Any
+from typing import Any, NamedTuple
 from enum import StrEnum, IntEnum
 from pathlib import Path
 
@@ -610,8 +610,109 @@ def _get_group_condition(jid: str, platform: str) -> str:
             "Only android and ios are supported for argument platform if jid is not None")
 
 
+# Chat Filter
+ChatFilter = list[str | tuple[str, bool]]
+
+
+def _group_name_pattern(name: str) -> str:
+    """Build a LIKE pattern that matches name, treating LIKE metacharacters literally."""
+    escaped = name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    return f"%{escaped}%"
+
+
+def find_group_jids_by_name(db, args, name: str) -> set[str]:
+    """Find the JIDs of group chats whose name matches name.
+
+    Group subjects are stored in the chat table on Android and in
+    ZWACHATSESSION on iOS. Older Android exports may only carry them in
+    wa_contacts, so the contact database is also consulted as a fallback.
+    """
+    pattern = _group_name_pattern(name)
+    jids = set()
+
+    if args.android:
+        queries = [(
+            """SELECT jid.raw_string AS jid
+               FROM chat
+                   INNER JOIN jid ON chat.jid_row_id = jid._id
+               WHERE jid.type == 1 AND chat.subject LIKE ? ESCAPE '\\'""",
+            (pattern,),
+        )]
+    else:
+        queries = [(
+            """SELECT ZCONTACTJID AS jid
+               FROM ZWACHATSESSION
+               WHERE ZGROUPINFO IS NOT NULL AND ZPARTNERNAME LIKE ? ESCAPE '\\'""",
+            (pattern,),
+        )]
+
+    for query, parameters in queries:
+        try:
+            jids.update(row["jid"] for row in db.execute(query, parameters) if row["jid"])
+        except sqlite3.OperationalError as e:
+            logging.debug(
+                f'Got sql error "{e}" while resolving the group name "{name}".')
+
+    if args.android:
+        contact_db = args.wa if args.wa else "wa.db"
+        if os.path.isfile(contact_db):
+            try:
+                with sqlite3.connect(f"file:{contact_db}?mode=ro", uri=True) as contacts:
+                    contacts.row_factory = sqlite3.Row
+                    contacts.text_factory = lambda b: b.decode(
+                        encoding="utf-8", errors="replace")
+                    jids.update(
+                        row["jid"] for row in contacts.execute(
+                            """SELECT jid FROM wa_contacts
+                               WHERE jid LIKE '%@g.us'
+                                   AND COALESCE(display_name, wa_name) LIKE ? ESCAPE '\\'""",
+                            (pattern,)) if row["jid"])
+            except sqlite3.Error as e:
+                logging.debug(
+                    f'Got sql error "{e}" while resolving the group name "{name}" in the contact database.')
+
+    return jids
+
+
+def _resolve_filter_entries(
+    db, args, phones: list[str] | None, group_names: list[str] | None
+) -> ChatFilter | None:
+    """Combine phone numbers with group JIDs resolved from group names."""
+    entries: ChatFilter = list(phones or [])
+
+    for name in group_names or []:
+        jids = find_group_jids_by_name(db, args, name)
+        if not jids:
+            logging.warning(f'No group chat matches the name "{name}".')
+            continue
+        entries.extend((jid, True) for jid in sorted(jids))
+
+    return entries or None
+
+
+def build_chat_filter(db, args) -> tuple[list[str | tuple[str, bool]] | None, list[str | tuple[str, bool]] | None]:
+    """Build chat filter entries from CLI arguments, resolving group names to JIDs."""
+    include = _resolve_filter_entries(
+        db, args, args.filter_chat_include, args.filter_chat_include_chat
+    )
+    exclude = _resolve_filter_entries(
+        db, args, args.filter_chat_exclude, args.filter_chat_exclude_chat
+    )
+
+
+    if args.filter_chat_include_chat and not include:
+        logging.error(
+            "No group chat matches the names given with --include-chat. "
+            "Check the group names in the chat list of an exported JSON file, "
+            "or filter by group identifier with --include instead."
+        )
+        raise SystemExit(7)
+
+    return (include or None, exclude or None)
+
+
 def get_chat_condition(
-    filter: list[str] | None,
+    filter: list[str | tuple[str, bool]] | None,
     include: bool,
     columns: list[str],
     jid: str | None = None,
@@ -624,7 +725,10 @@ def get_chat_condition(
     backups/databases on their own device).
 
     Args:
-        filter: A list of phone numbers to include or exclude.
+        filter: A list of filter entries. Each entry is either a plain string
+            (matched against any chat) or a (value, True) tuple, which restricts
+            the match to group chats. Group-only entries are skipped when the
+            query provides no way to identify groups.
         include: True to include chats that match the filter, False to exclude them.
         columns: A list of column names to check against the filter.
         jid: The JID column name (used for group identification).
@@ -650,10 +754,30 @@ def get_chat_condition(
 
     # Build conditions for each chat filter
     conditions = []
-    for index, chat in enumerate(filter):
+    for chat in filter:
+        group_only = False
+        if isinstance(chat, tuple):
+            chat, group_only = chat
+
         # Add connector for subsequent conditions (with double space)
         connector = " OR" if include else " AND"
-        prefix = connector if index > 0 else ""
+        prefix = connector if conditions else ""
+
+        if group_only:
+            # The entry matches group chats only: the chat's own JID must
+            # match and the chat must be a group.
+            if is_group_condition is None:
+                logging.debug(
+                    "Chat filter value '%s' matches group chats only, but this "
+                    "query provides no group context, so the value is skipped.",
+                    chat)
+                continue
+            match_condition = f"({columns[0]} LIKE '%{chat}%' AND {is_group_condition})"
+            if include:
+                conditions.append(f"{prefix} {match_condition}")
+            else:
+                conditions.append(f"{prefix} NOT {match_condition}")
+            continue
 
         # Primary column condition
         operator = "LIKE" if include else "NOT LIKE"
@@ -667,6 +791,8 @@ def get_chat_condition(
                 group_condition = f" AND ({columns[1]} {operator} '%{chat}%' AND {is_group_condition})"
             conditions.append(group_condition)
 
+    if not conditions:
+        return ""
     combined_conditions = "".join(conditions)
     return f"AND ({combined_conditions})"
 
@@ -742,6 +868,48 @@ def _to_html_media_path(path: str | Path, media_folder: str | Path) -> str:
     return rel_path.replace("\\", "/")
 
 
+# Each device's media folder holds at least one of these subfolders.
+MEDIA_FOLDER_MARKERS = {
+    Device.ANDROID: (("Media",),),
+    Device.IOS: (("Message", "Media"), ("Media", "Profile")),
+}
+MEDIA_FOLDER_HINTS = {
+    Device.ANDROID: 'For Android, --media should be the "WhatsApp" folder that holds "Media".',
+    Device.IOS: (
+        "For iOS, --media should be the extracted app group folder "
+        '(such as "AppDomainGroup-group.net.whatsapp.WhatsApp.shared") that holds '
+        '"Message" and "Media", not the "Message/Media" folder inside it.'
+    ),
+}
+
+
+def validate_media_folder(media_folder: str, device: Device) -> None:
+    """Warn if --media doesn't look like the device's WhatsApp media folder."""
+    markers = MEDIA_FOLDER_MARKERS[device]
+    if any(os.path.isdir(os.path.join(media_folder, *marker)) for marker in markers):
+        return
+    absolute = os.path.abspath(media_folder)
+    if not os.path.isdir(media_folder):
+        logging.warning(f"The media folder does not exist: {absolute}")
+    else:
+        expected = " or ".join("/".join(marker) for marker in markers)
+        logging.warning(f"The media folder {absolute} has no {expected} folder.")
+    logging.warning(MEDIA_FOLDER_HINTS[device])
+
+
+def log_missing_media(missing: int, looked_up: int, media_folder: str, device: Device) -> None:
+    """Warn about media files that the database lists but the media folder lacks."""
+    if missing == 0:
+        return
+    logging.warning(
+        f"{missing} of {looked_up} media files were not found in {os.path.abspath(media_folder)}. "
+        'The output shows them as "The media is missing".'
+    )
+    # Most files missing usually means --media points at the wrong folder.
+    if missing * 2 > looked_up:
+        logging.warning(MEDIA_FOLDER_HINTS[device])
+
+
 # Android Specific
 CRYPT14_OFFSETS = (
     {"iv": 67, "db": 191},
@@ -767,6 +935,16 @@ class Crypt(IntEnum):
 class DbType(StrEnum):
     MESSAGE = "message"
     CONTACT = "contact"
+
+
+class FilterType(StrEnum):
+    PHONE_NUMBER = "phone number"
+    GROUP_NAME = "group name"
+
+
+class OptionalSQL(NamedTuple):
+    selection: str
+    join: str
 
 
 def determine_metadata(content: sqlite3.Row, init_msg: str | None) -> Markup | None:
@@ -1018,6 +1196,38 @@ def get_media_caption_selection(db: sqlite3.Connection) -> str:
         return "message_media.media_caption AS media_caption"
     else:
         return "NULL AS media_caption"
+
+def get_call_log_selection(db: sqlite3.Connection) -> OptionalSQL:
+    """
+    Returns the SQL selection statement for the call log based on the database schema.
+
+    Args:
+        db (sqlite3.Connection): The SQLite database connection.
+    Returns:
+        CallLogSQL: The SQL selection statement and join clause for the call log.
+    """
+    cursor = db.cursor()
+    cursor.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' "
+        "AND name IN ('message_call_log', 'call_log')")
+
+    if cursor.fetchone()[0] == 2:
+        # Call entries shown inside a chat (message_type 90) link to call_log
+        call_log_selection = """call_log.video_call as call_video_call,
+                            call_log.call_result,
+                            call_log.duration as call_duration,
+                            call_log.bytes_transferred as call_bytes_transferred,"""
+        call_log_join = """LEFT JOIN message_call_log
+                            ON message_call_log.message_row_id = message._id
+                        LEFT JOIN call_log
+                            ON call_log._id = message_call_log.call_log_row_id"""
+    else:
+        call_log_selection = """NULL as call_video_call,
+                            NULL as call_result,
+                            NULL as call_duration,
+                            NULL as call_bytes_transferred,"""
+        call_log_join = ""
+    return OptionalSQL(selection=call_log_selection, join=call_log_join)
 
 
 def setup_template(template: str | None, no_avatar: bool, experimental: bool = False) -> jinja2.Template:
