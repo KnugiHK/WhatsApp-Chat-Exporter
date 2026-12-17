@@ -413,12 +413,11 @@ class Message:
         self.quoted_data = None
         self.caption = None
         self.thumb = None  # Android specific
-        # Android specific: MIME type recorded by WhatsApp, kept when the file is missing
+        # Android specific: MIME type recorded by WhatsApp (kept if file is missing)
         self.original_mime = None
-        # Android specific: name to show for a file that the page links to (a document's title,
-        # otherwise the file's own name)
+        # Android specific: display name for the linked file (document title or filename)
         self.file_name = None
-        # Android specific: size in bytes and type (the extension, in capitals) of a file that is present
+        # Android specific: size in bytes and uppercase file extension (if file exists)
         self.file_size = None
         self.file_type = None
         self.sticker = False
