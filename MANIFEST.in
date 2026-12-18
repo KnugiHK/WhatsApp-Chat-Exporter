@@ -1,0 +1,3 @@
+graft vendor/lzfse-py/lzfse
+include vendor/lzfse-py/LICENSE
+include vendor/lzfse-py/README.md

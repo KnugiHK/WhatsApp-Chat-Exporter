@@ -23,6 +23,8 @@ jobs:
 
     steps:
     - uses: actions/checkout@v7
+      with:
+        submodules: recursive
     - name: Set up Python
       uses: actions/setup-python@v7
       with:
