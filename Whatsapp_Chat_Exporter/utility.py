@@ -263,24 +263,23 @@ def rendering(
     # media preview in reply is a UI-specific concern and
     # is ignored by the core database processing
     with open(output_file_name, "w", encoding="utf-8") as f:
-        f.write(
-            template.render(
-                name=name,
-                msgs=msgs,
-                my_avatar=chat.my_avatar,
-                their_avatar=chat.their_avatar,
-                their_avatar_thumb=their_avatar_thumb,
-                w3css=w3css,
-                tailwindcss=tailwindcss,
-                embed_css=embed_css,
-                next=next,
-                previous=previous,
-                status=chat.status,
-                media_base=chat.media_base,
-                headline=headline,
-                msg_map={m.key_id: m for m in msgs}.get
-            )
-        )
+        template.stream(
+            name=name,
+            msgs=msgs,
+            my_avatar=chat.my_avatar,
+            their_avatar=chat.their_avatar,
+            their_avatar_thumb=their_avatar_thumb,
+            w3css=w3css,
+            tailwindcss=tailwindcss,
+            embed_css=embed_css,
+            next=next,
+            previous=previous,
+            status=chat.status,
+            media_base=chat.media_base,
+            headline=headline,
+            msg_map={m.key_id: m for m in msgs}.get,
+        ).dump(f)
+
 
 
 class Device(StrEnum):
