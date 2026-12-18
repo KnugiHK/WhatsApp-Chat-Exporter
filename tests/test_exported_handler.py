@@ -195,6 +195,182 @@ def test_pluggable_ios_timestamp_parsers(tmp_path):
     assert messages[0].data.strip() == "Custom locale timestamp"
 
 
+def test_ios_timestamp_parser_generator_is_reused_for_each_message(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "[18/12/2026, 12:00:00 PM] Alice: first\n"
+        "[18/12/2026, 12:01:00 PM] Alice: second\n",
+        encoding="utf8",
+    )
+    parsers = (
+        parser
+        for parser in [
+            lambda text: datetime.strptime(text, "%d/%m/%Y, %I:%M:%S %p"),
+        ]
+    )
+
+    data = exported_handler.messages(
+        str(chat_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers=parsers,
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 2
+    assert [message.data.strip() for message in messages] == ["first", "second"]
+
+
+def test_ios_timestamp_parser_generator_survives_leading_non_matching_line(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "\n"
+        "[18/12/2026, 12:00:00 PM] Alice: first\n"
+        "[18/12/2026, 12:01:00 PM] Alice: second\n",
+        encoding="utf8",
+    )
+    parsers = (
+        parser
+        for parser in [
+            lambda text: datetime.strptime(text, "%d/%m/%Y, %I:%M:%S %p"),
+        ]
+    )
+
+    data = exported_handler.messages(
+        str(chat_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers=parsers,
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 2
+    assert [message.data.strip() for message in messages] == ["first", "second"]
+
+
+def test_ios_timestamp_parser_does_not_switch_format_after_match(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "[18/12/2026, 12:00:00 PM] Alice: first\n"
+        "[2026-12-18 12:01:00] Alice: second\n",
+        encoding="utf8",
+    )
+    parsers = [
+        lambda text: datetime.strptime(text, "%d/%m/%Y, %I:%M:%S %p"),
+        lambda text: datetime.strptime(text, "%Y-%m-%d %H:%M:%S"),
+    ]
+
+    data = exported_handler.messages(
+        str(chat_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers=parsers,
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 1
+    assert "[2026-12-18 12:01:00] Alice: second" in messages[0].data
+
+
+def test_ios_timestamp_parser_treats_none_return_as_continuation_after_match(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "[18/12/2026, 12:00:00 PM] Alice: first\n"
+        "[2026-12-18 12:01:00] Alice: second\n",
+        encoding="utf8",
+    )
+
+    def first_only_parser(text):
+        try:
+            return datetime.strptime(text, "%d/%m/%Y, %I:%M:%S %p")
+        except ValueError:
+            return None
+
+    data = exported_handler.messages(
+        str(chat_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers=[first_only_parser],
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 1
+    assert "[2026-12-18 12:01:00] Alice: second" in messages[0].data
+
+
+def test_ios_timestamp_parser_locks_in_first_matching_parser(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "[18/12/2026, 12:00:00 PM] Alice: first\n"
+        "[18/12/2026, 12:01:00 PM] Alice: second\n"
+        "[18/12/2026, 12:02:00 PM] Alice: third\n",
+        encoding="utf8",
+    )
+    calls = {"non_matching": 0, "matching": 0}
+
+    def non_matching(text):
+        calls["non_matching"] += 1
+        raise ValueError("not this format")
+
+    def matching(text):
+        calls["matching"] += 1
+        return datetime.strptime(text, "%d/%m/%Y, %I:%M:%S %p")
+
+    data = exported_handler.messages(
+        str(chat_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers=[non_matching, matching],
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 3
+    assert calls["non_matching"] == 1
+    assert calls["matching"] == 3
+
+
+def test_ios_timestamp_parser_does_not_leak_across_separate_files(tmp_path):
+    """Verify matched iOS parser state is scoped per messages() call.
+
+    Guards against future multi-file or refactoring changes accidentally
+    sharing/caching the locked-in parser across files with different formats.
+    """
+    first_file = tmp_path / "chat_dmy.txt"
+    first_file.write_text(
+        "[18/12/2026, 12:00:00 PM] Alice: first\n"
+        "[18/12/2026, 12:01:00 PM] Alice: second\n",
+        encoding="utf8",
+    )
+    second_file = tmp_path / "chat_iso.txt"
+    second_file.write_text(
+        "[2026-12-18 12:00:00] Bob: third\n"
+        "[2026-12-18 12:01:00] Bob: fourth\n",
+        encoding="utf8",
+    )
+    parsers = (
+        lambda text: datetime.strptime(text, "%d/%m/%Y, %I:%M:%S %p"),
+        lambda text: datetime.strptime(text, "%Y-%m-%d %H:%M:%S"),
+    )
+
+    first_data = exported_handler.messages(
+        str(first_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers=parsers,
+    )
+    second_data = exported_handler.messages(
+        str(second_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers=parsers,
+    )
+
+    first_messages = list(first_data.get_chat("ExportedChat").values())
+    second_messages = list(second_data.get_chat("ExportedChat").values())
+    assert [m.data.strip() for m in first_messages] == ["first", "second"]
+    assert [m.data.strip() for m in second_messages] == ["third", "fourth"]
+
+
 def test_ios_unrecognized_timestamp_raises_value_error(tmp_path):
     chat_file = tmp_path / "chat.txt"
     chat_file.write_text(

@@ -38,10 +38,10 @@ def _parse_ios_zh_timestamp(text):
 # and returns a datetime (or returns None / raises ValueError if unmatched).
 # See https://github.com/KnugiHK/WhatsApp-Chat-Exporter/wiki/Exported-Chat
 # for guidelines on how to add custom parsers for other languages or formats.
-IOS_TIMESTAMP_PARSERS = [
+IOS_TIMESTAMP_PARSERS = (
     _parse_ios_en_timestamp,
     _parse_ios_zh_timestamp,
-]
+)
 
 
 def _parse_ios_timestamp(text, parsers):
@@ -49,24 +49,24 @@ def _parse_ios_timestamp(text, parsers):
         try:
             dt = parser(text)
             if dt is not None:
-                return dt
+                return dt, parser
         except ValueError:
             continue
-    return None
+    return None, None
 
 
-def _parse_line(line, ios_timestamp_parsers=None):
+def _parse_line(line, ios_timestamp_parsers=None, matched_ios_parser=None):
     """
     Parse a message header line for Android or iOS exported formats.
 
     Returns:
-        Tuple of (datetime, content) if the line starts a new message, else None.
+        Tuple of ((datetime, content) or None, matched_ios_parser).
     """
     # Android format: "12/11/2026, 16:18 - Ching: Hi"
     parts = line.split(" - ", 1)
     if len(parts) > 1:
         try:
-            return datetime.strptime(parts[0], "%d/%m/%Y, %H:%M"), parts[1]
+            return (datetime.strptime(parts[0], "%d/%m/%Y, %H:%M"), parts[1]), matched_ios_parser
         except ValueError:
             pass
 
@@ -75,12 +75,20 @@ def _parse_line(line, ios_timestamp_parsers=None):
     if stripped.startswith("["):
         ios_parts = stripped[1:].split("] ", 1)
         if len(ios_parts) > 1:
-            parsers = IOS_TIMESTAMP_PARSERS if ios_timestamp_parsers is None else ios_timestamp_parsers
-            dt = _parse_ios_timestamp(ios_parts[0], parsers)
-            if dt is not None:
-                return dt, ios_parts[1]
+            timestamp_text, content = ios_parts
+            if matched_ios_parser is not None:
+                parsers = (matched_ios_parser,)
+            elif ios_timestamp_parsers is None:
+                parsers = IOS_TIMESTAMP_PARSERS
+            else:
+                parsers = ios_timestamp_parsers
 
-    return None
+            dt, parser = _parse_ios_timestamp(timestamp_text, parsers)
+            if dt is not None:
+                return (dt, content), parser
+            return None, matched_ios_parser
+
+    return None, matched_ios_parser
 
 
 def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
@@ -101,6 +109,9 @@ def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
     you = ""  # Will store the username of the current user
     # Flag to track if user identification has been done
     user_identification_done = False
+    if ios_timestamp_parsers is not None:
+        ios_timestamp_parsers = tuple(ios_timestamp_parsers)
+    matched_ios_parser = None
 
     # First pass: count total lines for progress reporting
     with open(path, encoding="utf8") as file:
@@ -110,10 +121,11 @@ def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
     with open(path, encoding="utf8") as file:
         with tqdm(total=total_row_number, desc="Processing messages & media", unit="msg&media", leave=False) as pbar:
             for index, line in enumerate(file):
-                you, user_identification_done = process_line(
+                you, user_identification_done, matched_ios_parser = process_line(
                     line, index, chat, path, you,
                     assume_first_as_me, user_identification_done,
-                    ios_timestamp_parsers=ios_timestamp_parsers
+                    ios_timestamp_parsers=ios_timestamp_parsers,
+                    matched_ios_parser=matched_ios_parser
                 )
                 pbar.update(1)
             total_time = pbar.format_dict['elapsed']
@@ -124,14 +136,19 @@ def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
 
 
 def process_line(line, index, chat, file_path, you, assume_first_as_me,
-                 user_identification_done, ios_timestamp_parsers=None):
+                 user_identification_done, ios_timestamp_parsers=None,
+                 matched_ios_parser=None):
     """
     Process a single line from the chat file
 
     Returns:
-        Tuple of (updated_you_value, updated_user_identification_done_flag)
+        Tuple of (updated_you_value, updated_user_identification_done_flag, matched_ios_parser)
     """
-    parsed = _parse_line(line, ios_timestamp_parsers=ios_timestamp_parsers)
+    parsed, matched_ios_parser = _parse_line(
+        line,
+        ios_timestamp_parsers=ios_timestamp_parsers,
+        matched_ios_parser=matched_ios_parser,
+    )
 
     # Check if this is a new message (has timestamp format). A continuation
     # line can contain " - " or "] " too.
@@ -145,7 +162,7 @@ def process_line(line, index, chat, file_path, you, assume_first_as_me,
         # This is a continuation of the previous message
         process_message_continuation(line, index, chat)
 
-    return you, user_identification_done
+    return you, user_identification_done, matched_ios_parser
 
 
 def process_new_message(dt, content, index, chat, you, file_path,
