@@ -883,12 +883,22 @@ def _resolve_voter_name(voter_jid, is_creator, message, data):
     return voter_jid
 
 
-def _decode_reactions(receipt_blob):
+def _decode_reactions(receipt_blob: bytes):
     """Decode reactions from a ZRECEIPTINFO protobuf blob.
 
-    Field 7 holds repeated reaction records (field 1), each with the sender
-    JID (field 2, absent for your own reactions) and the emoji (field 3, empty
-    when the reaction was removed).
+    Protobuf schema:
+        message ReactionRecord {
+            string sender_jid = 2; // Absent for your own reactions
+            string emoji = 3;      // Empty when the reaction was removed
+        }
+
+        message ReactionsContainer {
+            repeated ReactionRecord records = 1;
+        }
+
+        message ReceiptInfo {
+            ReactionsContainer reactions = 7;
+        }
 
     Args:
         receipt_blob (bytes): The ZRECEIPTINFO protobuf blob.
