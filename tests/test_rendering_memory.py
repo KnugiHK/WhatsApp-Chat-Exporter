@@ -52,7 +52,10 @@ def test_rendering_output_matches_template_render(tmp_path):
         headline="Chat history with ??",
     )
 
-    # Original (<= 0.14.0) format
+    # Temporary parity check against pre-0.14.0 non-streaming output.
+    # Keep these kwargs synced with template.stream() if template arguments change.
+    # This test is safe to remove once streaming is battle-tested in production.
+    # TODO: remove in the future
     with open(expected_file, "w", encoding="utf-8") as f:
         f.write(
             template.render(
