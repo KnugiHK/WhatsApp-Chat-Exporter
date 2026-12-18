@@ -99,7 +99,8 @@ def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
         path: Path to the exported chat file
         data: Data container object to store the parsed chat
         assume_first_as_me: If True, assumes the first message is sent from the user without asking
-        ios_timestamp_parsers: Optional iterable of callables to parse iOS timestamps
+        ios_timestamp_parsers: Optional strptime format string or iterable of
+            callables to parse iOS timestamps
 
     Returns:
         Updated data container with extracted messages
@@ -109,7 +110,12 @@ def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
     you = ""  # Will store the username of the current user
     # Flag to track if user identification has been done
     user_identification_done = False
-    if ios_timestamp_parsers is not None:
+    if isinstance(ios_timestamp_parsers, str):
+        timestamp_format = ios_timestamp_parsers
+        ios_timestamp_parsers = (
+            lambda text: datetime.strptime(text, timestamp_format),
+        )
+    elif ios_timestamp_parsers is not None:
         ios_timestamp_parsers = tuple(ios_timestamp_parsers)
     matched_ios_parser = None
 

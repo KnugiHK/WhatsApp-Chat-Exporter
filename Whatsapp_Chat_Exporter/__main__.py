@@ -324,6 +324,11 @@ def setup_argument_parser() -> ArgumentParser:
         help="Assume the first message in a chat as sent by me (must be used together with -e)"
     )
     misc_group.add_argument(
+        "--ios-timestamp-parsers", dest="ios_timestamp_parsers", default=None,
+        metavar="FORMAT",
+        help="datetime.strptime format for iOS timestamps in exported chats (exported chat, -e, only)"
+    )
+    misc_group.add_argument(
         "--business", dest="business", default=False, action='store_true',
         help="Use Whatsapp Business default files (iOS only)"
     )
@@ -926,7 +931,12 @@ def export_multiple_json(args, data: dict) -> None:
 
 def process_exported_chat(args, data: ChatCollection) -> None:
     """Process an exported chat file."""
-    exported_handler.messages(args.exported, data, args.assume_first_as_me)
+    exported_handler.messages(
+        args.exported,
+        data,
+        args.assume_first_as_me,
+        ios_timestamp_parsers=args.ios_timestamp_parsers,
+    )
 
     if not args.no_html:
         android_handler.create_html(

@@ -1,6 +1,7 @@
 import pytest
 from datetime import datetime
 from Whatsapp_Chat_Exporter import exported_handler
+from Whatsapp_Chat_Exporter import __main__ as exporter_cli
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, Message
 
 
@@ -193,6 +194,31 @@ def test_pluggable_ios_timestamp_parsers(tmp_path):
     assert messages[0].timestamp == datetime(2026, 5, 30, 21, 51, 50).timestamp()
     assert messages[0].time == "21:51"
     assert messages[0].data.strip() == "Custom locale timestamp"
+
+
+def test_ios_timestamp_format_string(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "[2026/05/30 21:51:50] Ching: First custom timestamp\n"
+        "[2026/05/30 21:52:50] Alice: Second custom timestamp\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file),
+        ChatCollection(),
+        assume_first_as_me=True,
+        ios_timestamp_parsers="%Y/%m/%d %H:%M:%S",
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 2
+    assert messages[0].timestamp == datetime(2026, 5, 30, 21, 51, 50).timestamp()
+    assert messages[1].timestamp == datetime(2026, 5, 30, 21, 52, 50).timestamp()
+    assert [message.data.strip() for message in messages] == [
+        "First custom timestamp",
+        "Second custom timestamp",
+    ]
 
 
 def test_ios_timestamp_parser_generator_is_reused_for_each_message(tmp_path):
