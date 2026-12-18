@@ -9,6 +9,7 @@ import os
 import shutil
 import string
 import struct
+import sys
 from sys import exit
 from typing import Iterator, List, Optional, Tuple
 from Whatsapp_Chat_Exporter.android_crypt import DecryptionError, InvalidKeyError, InvalidFileFormatError
@@ -22,8 +23,23 @@ else:
 
 try:
     import lzfse
-except ModuleNotFoundError:
-    support_compression = False
+except ImportError:
+    # In a source checkout the pure-Python lzfse package lives in the
+    # vendor/lzfse-py submodule rather than on sys.path; make it
+    # importable and retry.
+    _lzfse_package = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+        "vendor", "lzfse-py")
+    if os.path.isdir(_lzfse_package):
+        sys.path.insert(0, _lzfse_package)
+        try:
+            import lzfse
+        except ImportError:
+            support_compression = False
+        else:
+            support_compression = True
+    else:
+        support_compression = False
 else:
     support_compression = True
 
@@ -67,7 +83,10 @@ def _decompress(data: bytes) -> bytes:
         block = data[position:position + compressed_size]
         position += compressed_size
         if compressed_size != raw_size:
-            block = lzfse.decompress(block)
+            try:
+                block = lzfse.decompress(block)
+            except lzfse.LZFSEError as e:
+                raise InvalidFileFormatError(f"Failed to decompress an LZFSE block: {e}")
         if len(block) != raw_size:
             raise InvalidFileFormatError("A pbze block has an unexpected size.")
         output += block
@@ -272,7 +291,9 @@ def decrypt_e2e_backup(base_dir: str, key: str, identifiers, media_dir: Optional
     if not support_backup or not support_compression:
         logging.error(
             "Dependencies for iOS end-to-end encrypted backups are not available. "
-            "Install them with: pip install whatsapp-chat-exporter[ios_e2e]"
+            "Install pycryptodome with: pip install whatsapp-chat-exporter[ios_e2e], "
+            "and in a source checkout initialise the vendor/lzfse-py submodule with: "
+            "git submodule update --init"
         )
         exit(1)
     try:

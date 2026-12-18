@@ -44,7 +44,7 @@ crypt12 = ["pycryptodome>=3.24.1"]
 crypt14 = ["pycryptodome>=3.24.1"]
 crypt15 = ["pycryptodome>=3.24.1", "javaobj-py3>=0.4.4"]
 android_backup = ["pycryptodome>=3.24.1", "javaobj-py3>=0.4.4"]
-ios_e2e = ["pycryptodome>=3.24.1", "lzfse>=0.4.2"]
+ios_e2e = ["pycryptodome>=3.24.1"]
 backup = ["whatsapp-chat-exporter[android_backup,ios_e2e]"]
 media_timestamp = ["piexif>=1.1.3", "Pillow>=12.3.0"]
 all = ["whatsapp-chat-exporter[android_backup,ios_e2e,media_timestamp]"]
@@ -55,12 +55,17 @@ wtsexporter = "Whatsapp_Chat_Exporter.__main__:main"
 waexporter = "Whatsapp_Chat_Exporter.__main__:main"
 whatsapp-chat-exporter = "Whatsapp_Chat_Exporter.__main__:main"
 
-[tool.setuptools.packages.find]
-where = ["."]
-include = ["Whatsapp_Chat_Exporter"]
+[tool.setuptools]
+packages = ["Whatsapp_Chat_Exporter", "lzfse"]
+
+# The pure-Python lzfse package is vendored in a git submodule and installed
+# as a top-level package so `import lzfse` works everywhere.
+[tool.setuptools.package-dir]
+lzfse = "vendor/lzfse-py/lzfse"
 
 [tool.setuptools.package-data]
 Whatsapp_Chat_Exporter = ["*.html"]
+lzfse = ["py.typed"]
 
 [dependency-groups]
 dev = [
