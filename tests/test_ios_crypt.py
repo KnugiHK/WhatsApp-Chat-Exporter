@@ -6,14 +6,25 @@ import struct
 import pytest
 
 AES = pytest.importorskip("Crypto.Cipher.AES")
-lzfse = pytest.importorskip("lzfse")
 
 from Whatsapp_Chat_Exporter import ios_crypt
+
+# Importing ios_crypt makes the vendored pure-Python lzfse package importable
+# in source checkouts; skip the compressed tests when it is unavailable.
+lzfse = pytest.importorskip("lzfse")
+
 from Whatsapp_Chat_Exporter.android_crypt import InvalidFileFormatError, InvalidKeyError
 
 KEY = bytes(range(32))
 IV = bytes(range(16))
 PLAINTEXT = b"SQLite format 3\x00" + b"backup data " * 200
+# LZFSE encoding of PLAINTEXT: a raw lzfse_encode_buffer stream (bvxn block,
+# bvx$ end marker) such as the blocks inside pbze streams.
+LZFSE_BLOCK = bytes.fromhex(
+    "6276786e700900003e000000e00c53514c69746520666f726d61742033006261636b7570"
+    "206461746120380cf0fff0fff0fff0fff0fff0fff0fff0fff0bfe3746120060000000000"
+    "000062767824"
+)
 
 
 def encrypt(plaintext, flags, key=KEY):
@@ -40,8 +51,12 @@ def test_decrypt_uncompressed():
     assert ios_crypt.decrypt_file(encrypt(PLAINTEXT, 0x03), KEY) == PLAINTEXT
 
 
+def test_lzfse_decompress():
+    assert lzfse.decompress(LZFSE_BLOCK) == PLAINTEXT
+
+
 def test_decrypt_compressed_lzfse_and_stored_blocks():
-    stream = pbze((len(PLAINTEXT), lzfse.compress(PLAINTEXT)), (5, b"tail!"))
+    stream = pbze((len(PLAINTEXT), LZFSE_BLOCK), (5, b"tail!"))
     assert ios_crypt.decrypt_file(encrypt(stream, 0x83), KEY) == PLAINTEXT + b"tail!"
 
 
