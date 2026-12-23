@@ -518,6 +518,28 @@ def test_continuation_line_sets_caption_for_media_message(tmp_path):
     assert messages[0].caption == "Sunset at the beach"
 
 
+def test_multiline_caption_keeps_every_line(tmp_path):
+    attachment = tmp_path / "photo.jpg"
+    attachment.write_bytes(b"fake image bytes")
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: photo.jpg (file attached)\n"
+        "Sunset at the beach\n"
+        "\n"
+        "Taken yesterday\n"
+        "12/03/2024, 09:17 - Bob: Nice\n",
+        encoding="utf8",
+    )
+
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+
+    messages = list(data.get_chat("ExportedChat").values())
+    assert len(messages) == 2
+    assert messages[0].caption == "Sunset at the beach\n\nTaken yesterday"
+
+
 def test_multiple_continuation_lines_append_with_br(tmp_path):
     chat_file = tmp_path / "chat.txt"
     chat_file.write_text(
