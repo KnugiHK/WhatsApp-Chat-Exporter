@@ -273,6 +273,8 @@ def process_attached_file(msg, message, file_path):
 
 def process_message_continuation(line, index, chat):
     """Process a line that continues a previous message"""
+    text = line.strip()
+
     # Find the previous message
     lookback = index - 1
     while lookback not in chat.keys():
@@ -280,20 +282,19 @@ def process_message_continuation(line, index, chat):
         if lookback < 0:
             # Nothing to continue: a blank line before the first message, or a
             # file in another layout (e.g. an iPhone export)
-            if not line.strip():
+            if not text:
                 return
             raise ValueError(
-                f"Line {index + 1} is not in the expected exported chat format: {line.strip()!r}"
+                f"Line {index + 1} is not in the expected exported chat format: {text!r}"
             )
 
     msg = chat.get_message(lookback)
 
     # Add the continuation line to the message
     if msg.media:
-        text = line.strip()
         msg.caption = text if msg.caption is None else f"{msg.caption}\n{text}"
     else:
-        msg.data += "<br>" + line.strip()
+        msg.data += "<br>" + text
 
 
 def prompt_for_user_identification(name):
