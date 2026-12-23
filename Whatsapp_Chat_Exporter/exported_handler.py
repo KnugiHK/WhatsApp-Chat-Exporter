@@ -290,7 +290,8 @@ def process_message_continuation(line, index, chat):
 
     # Add the continuation line to the message
     if msg.media:
-        msg.caption = line.strip()
+        text = line.strip()
+        msg.caption = text if msg.caption is None else f"{msg.caption}\n{text}"
     else:
         msg.data += "<br>" + line.strip()
 
