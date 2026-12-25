@@ -1,5 +1,6 @@
 import logging
 import quopri
+import re
 from typing import TypedDict
 from Whatsapp_Chat_Exporter.data_model import ChatStore
 from Whatsapp_Chat_Exporter.utility import Device
@@ -136,6 +137,47 @@ def get_vcard_value(entry: str, field_name: str) -> list[str]:
     return values
 
 
+def _clean_name(value: str, *, collapse_whitespace: bool = False) -> str:
+    """
+    Turn a raw vCard name into plain text.
+
+    Unescaped semicolons separate the parts of a structured name and become
+    spaces. Backslash escapes (RFC 6350, section 3.4) are resolved.
+
+    Example: 'Acme\\, Inc.;Sales' -> 'Acme, Inc. Sales'
+    """
+    if "\n" in value:
+        value = (
+            value.replace("\r\n ", "")
+            .replace("\r\n\t", "")
+            .replace("\n ", "")
+            .replace("\n\t", "")
+        )
+
+    if "\\" not in value:
+        result = value.replace(";", " ")
+    else:
+        chunks = value.split("\\\\")
+        for i, chunk in enumerate(chunks):
+            if ";" in chunk:
+                if "\\;" in chunk:
+                    chunk = ";".join(p.replace(";", " ") for p in chunk.split("\\;"))
+                else:
+                    chunk = chunk.replace(";", " ")
+            if "\\" in chunk:
+                chunk = (
+                    chunk.replace("\\,", ",")
+                    .replace("\\:", ":")
+                    .replace("\\n", " ")
+                    .replace("\\N", " ")
+                )
+            chunks[i] = chunk
+        result = "\\".join(chunks)
+
+    return " ".join(result.split()) if collapse_whitespace else result
+
+
+
 def process_vcard_entry(entry: str) -> dict | bool:
     """
     Process a vCard entry using pure string manipulation
@@ -152,8 +194,7 @@ def process_vcard_entry(entry: str) -> dict | bool:
     # Extract name in priority: FN -> N -> ORG
     for field in ("FN", "N", "ORG"):
         if name_values := get_vcard_value(entry, field):
-            # Simple cleanup for structured name
-            name = name_values[0].replace(';', ' ')
+            name = _clean_name(name_values[0])
             break
 
     if not name:
