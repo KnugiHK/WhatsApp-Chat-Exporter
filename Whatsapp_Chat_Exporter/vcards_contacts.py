@@ -137,7 +137,7 @@ def get_vcard_value(entry: str, field_name: str) -> list[str]:
     return values
 
 
-def _clean_name(value: str) -> str:
+def _clean_name(value: str, *, collapse_whitespace: bool = False) -> str:
     """
     Turn a raw vCard name into plain text.
 
@@ -146,11 +146,36 @@ def _clean_name(value: str) -> str:
 
     Example: 'Acme\\, Inc.;Sales' -> 'Acme, Inc. Sales'
     """
-    return re.sub(
-        r"\\([\\,;nN])|;",
-        lambda match: match[1] if match[1] in ("\\", ",", ";") else " ",
-        value
-    )
+    if "\n" in value:
+        value = (
+            value.replace("\r\n ", "")
+            .replace("\r\n\t", "")
+            .replace("\n ", "")
+            .replace("\n\t", "")
+        )
+
+    if "\\" not in value:
+        result = value.replace(";", " ")
+    else:
+        chunks = value.split("\\\\")
+        for i, chunk in enumerate(chunks):
+            if ";" in chunk:
+                if "\\;" in chunk:
+                    chunk = ";".join(p.replace(";", " ") for p in chunk.split("\\;"))
+                else:
+                    chunk = chunk.replace(";", " ")
+            if "\\" in chunk:
+                chunk = (
+                    chunk.replace("\\,", ",")
+                    .replace("\\:", ":")
+                    .replace("\\n", " ")
+                    .replace("\\N", " ")
+                )
+            chunks[i] = chunk
+        result = "\\".join(chunks)
+
+    return " ".join(result.split()) if collapse_whitespace else result
+
 
 
 def process_vcard_entry(entry: str) -> dict | bool:
