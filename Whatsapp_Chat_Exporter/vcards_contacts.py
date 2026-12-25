@@ -1,5 +1,6 @@
 import logging
 import quopri
+import re
 from typing import TypedDict
 from Whatsapp_Chat_Exporter.data_model import ChatStore
 from Whatsapp_Chat_Exporter.utility import Device
@@ -136,6 +137,22 @@ def get_vcard_value(entry: str, field_name: str) -> list[str]:
     return values
 
 
+def _clean_name(value: str) -> str:
+    """
+    Turn a raw vCard name into plain text.
+
+    Unescaped semicolons separate the parts of a structured name and become
+    spaces. Backslash escapes (RFC 6350, section 3.4) are resolved.
+
+    Example: 'Acme\\, Inc.;Sales' -> 'Acme, Inc. Sales'
+    """
+    return re.sub(
+        r"\\([\\,;nN])|;",
+        lambda match: match[1] if match[1] in ("\\", ",", ";") else " ",
+        value
+    )
+
+
 def process_vcard_entry(entry: str) -> dict | bool:
     """
     Process a vCard entry using pure string manipulation
@@ -152,8 +169,7 @@ def process_vcard_entry(entry: str) -> dict | bool:
     # Extract name in priority: FN -> N -> ORG
     for field in ("FN", "N", "ORG"):
         if name_values := get_vcard_value(entry, field):
-            # Simple cleanup for structured name
-            name = name_values[0].replace(';', ' ')
+            name = _clean_name(name_values[0])
             break
 
     if not name:

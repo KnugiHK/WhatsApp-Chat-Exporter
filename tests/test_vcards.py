@@ -278,6 +278,26 @@ END:VCARD"""
     
 
 
+@pytest.mark.parametrize("name_line, expected", [
+    ("FN:John Smith\\, Jr.", "John Smith, Jr."),
+    ("N:Smith\\, Jr.;John", "Smith, Jr. John"),
+    ("ORG:Acme\\, Inc.;Sales", "Acme, Inc. Sales"),
+    ("FN:Tom\\; Jerry", "Tom; Jerry"),
+    ("FN:Back\\\\slash", "Back\\slash"),
+    ("N:Ends with backslash\\\\;John", "Ends with backslash\\ John"),
+    ("FN:Two\\nlines", "Two lines"),
+    ("FN;ENCODING=QUOTED-PRINTABLE:Caf=C3=A9\\; Bar", "Caf\u00e9; Bar"),
+    ("FN:AC\\DC", "AC\\DC"),
+])
+def test_escaped_characters_in_names(tmp_path, name_line, expected):
+    vcf = tmp_path / "contacts.vcf"
+    vcf.write_text(
+        f"BEGIN:VCARD\nVERSION:3.0\n{name_line}\nTEL;TYPE=CELL:+15550100\nEND:VCARD\n",
+        encoding="utf-8",
+    )
+    assert read_vcards_file(str(vcf), "1") == [("15550100", expected)]
+
+
 def test_create_number_to_name_dicts():
     pass
 
