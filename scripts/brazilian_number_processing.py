@@ -29,7 +29,7 @@ def process_phone_number(raw_phone):
     number_to_process = raw_phone.strip()
 
     # Remove all non-digit characters
-    digits = re.sub(r'\D', '', number_to_process)
+    digits = ''.join(filter(str.isdecimal, raw_phone))
 
     # If the number starts with '55', remove it for processing
     if digits.startswith("55") and len(digits) > 11:
