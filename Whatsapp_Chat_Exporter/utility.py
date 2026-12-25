@@ -55,27 +55,22 @@ def convert_time_unit(time_second: int) -> str:
     """
     if time_second < 1:
         return "less than a second"
-    elif time_second == 1:
+    if time_second == 1:
         return "a second"
 
-    delta = timedelta(seconds=time_second)
+    days, rem = divmod(time_second, 86_400)
+    hours, rem = divmod(rem, 3_600)
+    minutes, seconds = divmod(rem, 60)
+
     parts = []
-
-    days = delta.days
-    if days > 0:
-        parts.append(f"{days} day{'s' if days > 1 else ''}")
-
-    hours = delta.seconds // 3600
-    if hours > 0:
-        parts.append(f"{hours} hour{'s' if hours > 1 else ''}")
-
-    minutes = (delta.seconds % 3600) // 60
-    if minutes > 0:
-        parts.append(f"{minutes} minute{'s' if minutes > 1 else ''}")
-
-    seconds = delta.seconds % 60
-    if seconds > 0:
-        parts.append(f"{seconds} second{'s' if seconds > 1 else ''}")
+    if days:
+        parts.append(f"{days} day" if days == 1 else f"{days} days")
+    if hours:
+        parts.append(f"{hours} hour" if hours == 1 else f"{hours} hours")
+    if minutes:
+        parts.append(f"{minutes} minute" if minutes == 1 else f"{minutes} minutes")
+    if seconds:
+        parts.append(f"{seconds} second" if seconds == 1 else f"{seconds} seconds")
 
     return " ".join(parts)
 
