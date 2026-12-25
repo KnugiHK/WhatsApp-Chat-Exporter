@@ -116,28 +116,26 @@ def readable_to_bytes(size_str: str) -> int:
     Raises:
         ValueError: If the input string is invalid.
     """
-    SIZE_UNITS = {
-        'B': 1,
-        'KB': 1024,
-        'MB': 1024**2,
-        'GB': 1024**3,
-        'TB': 1024**4,
-        'PB': 1024**5,
-        'EB': 1024**6,
-        'ZB': 1024**7,
-        'YB': 1024**8
-    }
     size_str = size_str.upper().strip()
-    if size_str.isnumeric():
+    if size_str.isdecimal():
         # If the string is purely numeric, assume it's in bytes
         return int(size_str)
-    match = re.fullmatch(r'^(\d+(\.\d*)?)\s*([KMGTPEZY]?B)?$', size_str)
-    if not match:
+
+    multiplier = 1
+    if size_str.endswith("B"):
+        size_str = size_str[:-1]
+        if size_str and (idx := "KMGTPEZY".find(size_str[-1])) != -1:
+            multiplier = 1024 ** (idx + 1)
+            size_str = size_str[:-1]
+        size_str = size_str.rstrip()
+
+    head, _, tail = size_str.partition(".")
+    if not head.isdecimal() or (tail and not tail.isdecimal()):
         raise ValueError(
-            "Invalid size format for size_str. Expected format like '10MB', '1024GB', or '512'.")
-    unit = ''.join(filter(str.isalpha, size_str)).strip()
-    number = ''.join(c for c in size_str if c.isdigit() or c == '.').strip()
-    return int(float(number) * SIZE_UNITS[unit])
+            "Invalid size format for size_str. Expected format like '10MB', '1024GB', or '512'."
+        )
+
+    return int(float(size_str) * multiplier)
 
 
 def _date_from_timestamp(timestamp: int | float) -> date | None:
