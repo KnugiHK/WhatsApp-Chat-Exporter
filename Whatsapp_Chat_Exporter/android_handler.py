@@ -27,6 +27,9 @@ from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
+_MENTION_RE = re.compile(r"(?<!\w)@(\d+)\b")
+
+
 def contacts(db, data, enrich_from_vcards):
     """
     Process WhatsApp contacts from the database.
@@ -611,7 +614,7 @@ def _resolve_mentions(text, data):
         name = data.get_chat(pn_jid).name if pn_jid in data else None
         return "@" + (name or pn_jid.split("@")[0])
 
-    return re.sub(r"(?<!\w)@(\d+)\b", replace, text)
+    return _MENTION_RE.sub(replace, text)
 
 
 def _get_reactions(db, data):

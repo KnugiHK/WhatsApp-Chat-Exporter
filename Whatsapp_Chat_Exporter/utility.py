@@ -4,7 +4,6 @@ import jinja2
 import json
 import os
 import unicodedata
-import re
 import math
 import shutil
 import base64
