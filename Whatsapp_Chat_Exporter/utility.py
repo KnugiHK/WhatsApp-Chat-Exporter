@@ -4,7 +4,6 @@ import jinja2
 import json
 import os
 import unicodedata
-import math
 import shutil
 import base64
 import hashlib
@@ -12,7 +11,7 @@ import hmac
 import ntpath
 import posixpath
 from markupsafe import Markup, escape
-from datetime import datetime, timedelta, date
+from datetime import datetime, date
 from enum import IntEnum
 from tqdm import tqdm
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
@@ -26,6 +25,7 @@ LARGE_HTML_SIZE = 25 * 1024 * 1024  # Browsers may not display files much larger
 ROW_SIZE = 0x3D0
 _TAILWIND_URL = "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
 _TAILWIND_SHA512 = "sha512-xCs21RNfgPY1W7cfdGRgRrPeXBUEYMc2sOngj6u7tWum4FtlCIRmFpDBUZ8pJUVeV3rSnPIHeqkhOawpfqM3Dg=="
+SIZE_PREFIXES = "KMGTPEZY"
 
 
 def _download(url: str) -> bytes:
@@ -91,12 +91,10 @@ def bytes_to_readable(size_bytes: int) -> str:
     """
     if size_bytes < 1024:
         return f"{size_bytes} B"
-    size_name = ("B", "KB", "MB", "GB", "TB", "PB", "EB", "ZB", "YB")
-    i = int(math.floor(math.log(size_bytes, 1024)))
-    p = math.pow(1024, i)
-    s = round(size_bytes / p, 2)
-    return f"{s} {size_name[i]}"
 
+    idx = min((size_bytes.bit_length() - 1) // 10 - 1, len(SIZE_PREFIXES) - 1)
+    value = round(size_bytes / (1024 ** (idx + 1)), 2)
+    return f"{value} {SIZE_PREFIXES[idx]}B"
 
 def readable_to_bytes(size_str: str) -> int:
     """Converts a human-readable file size string to bytes.
@@ -118,7 +116,7 @@ def readable_to_bytes(size_str: str) -> int:
     multiplier = 1
     if size_str.endswith("B"):
         size_str = size_str[:-1]
-        if size_str and (idx := "KMGTPEZY".find(size_str[-1])) != -1:
+        if size_str and (idx := SIZE_PREFIXES.find(size_str[-1])) != -1:
             multiplier = 1024 ** (idx + 1)
             size_str = size_str[:-1]
         size_str = size_str.rstrip()
