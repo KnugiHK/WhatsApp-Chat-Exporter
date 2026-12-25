@@ -3,7 +3,6 @@ This script processes a VCARD file to standardize telephone entries and add a se
 It handles numbers that may already include a "+55" prefix and ensures that the output format is consistent.
 Contributed by @magpires https://github.com/KnugiHK/WhatsApp-Chat-Exporter/issues/127#issuecomment-2646660625
 """
-import re
 import argparse
 
 
@@ -72,6 +71,19 @@ def process_phone_number(raw_phone):
     return original_formatted, modified_formatted
 
 
+def parse_tel_line(line):
+    """Extract the phone number from a vCard TEL line, or return None."""
+    if "TEL" not in line:
+        return None
+    prefix, sep, number = line.rstrip("\r\n").partition(":")
+    if sep and (
+        prefix.endswith("TEL")
+        or ("TEL;TYPE=" in prefix and not prefix.endswith("TEL;TYPE="))
+    ):
+        return number.strip()
+    return None
+
+
 def process_vcard(input_vcard, output_vcard):
     """
     Process a VCARD file to standardize telephone entries and add a second TEL line
@@ -82,15 +94,9 @@ def process_vcard(input_vcard, output_vcard):
 
     output_lines = []
 
-    # Regex to capture any telephone line.
-    # It matches lines starting with "TEL:" or "TEL;TYPE=..." or with prefixes like "item1.TEL:".
-    phone_pattern = re.compile(r'^(?P<prefix>.*TEL(?:;TYPE=[^:]+)?):(?P<number>.*)$')
-
     for line in lines:
-        stripped_line = line.rstrip("\n")
-        match = phone_pattern.match(stripped_line)
-        if match:
-            raw_phone = match.group("number").strip()
+        raw_phone = parse_tel_line(line)
+        if raw_phone is not None:
             orig_formatted, mod_formatted = process_phone_number(raw_phone)
             if orig_formatted:
                 # Always output using the standardized prefix.

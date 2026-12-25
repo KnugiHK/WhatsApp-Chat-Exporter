@@ -1,6 +1,5 @@
 import logging
 import quopri
-import re
 from typing import TypedDict
 from Whatsapp_Chat_Exporter.data_model import ChatStore
 from Whatsapp_Chat_Exporter.utility import Device
