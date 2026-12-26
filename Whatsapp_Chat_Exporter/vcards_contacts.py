@@ -190,10 +190,12 @@ def process_vcard_entry(entry: str) -> dict | bool:
 
     name = None
 
-    # Extract name in priority: FN -> N -> ORG
+    # Extract name in priority: FN -> N -> ORG. A field without a value, such as
+    # "FN:" or "N:;;;;", is skipped.
     for field in ("FN", "N", "ORG"):
-        if name_values := get_vcard_value(entry, field):
-            name = _clean_name(name_values[0])
+        name_values = get_vcard_value(entry, field)
+        if name_values and (value := _clean_name(name_values[0])).strip():
+            name = value
             break
 
     if not name:
