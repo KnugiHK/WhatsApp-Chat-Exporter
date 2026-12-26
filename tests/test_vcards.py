@@ -205,6 +205,38 @@ def test_legacy_query_falls_back_to_populated_message_vcard_table(tmp_path):
     assert data.get_chat(OTHER_PN_JID).get_message(200).mime == "text/x-vcard"
 
 
+@pytest.mark.parametrize("filter_chat, expected", [
+    ((None, ["15550003333"]), {"Mine.vcf"}),
+    ((["15550003333"], None), {"Theirs.vcf"}),
+])
+def test_legacy_query_filters_group_vcards_by_sender(tmp_path, filter_chat, expected):
+    db = _dual_schema_db(populate_modern_messages=False, vcard_table=None)
+    db.execute("ALTER TABLE jid ADD COLUMN type INTEGER DEFAULT 0")
+    db.execute("INSERT INTO jid VALUES (2, '123-456@g.us', 1)")
+    db.execute("INSERT INTO chat (_id, jid_row_id) VALUES (20, 2)")
+    # The sender has no row in jid.
+    db.executemany(
+        "INSERT INTO messages (_id, key_remote_jid, media_name, timestamp, remote_resource) VALUES (?, ?, ?, ?, ?)", [
+            (300, "123-456@g.us", "Theirs", 1700000000000, "15550003333@s.whatsapp.net"),
+            (301, "123-456@g.us", "Mine", 1700000000000, None),
+        ])
+    db.executemany("INSERT INTO messages_vcards VALUES (?, ?)", [(300, VCARD), (301, VCARD)])
+    vcard(db, _collection(False, []), str(tmp_path), None, filter_chat, True)
+    assert {file.name for file in (tmp_path / "vCards").iterdir()} == expected
+
+
+def test_modern_query_filters_vcards_by_the_phone_number_of_a_lid_sender(tmp_path):
+    db = _db(with_jid_map=True)
+    db.execute("INSERT INTO jid VALUES (5, 'status@broadcast')")
+    db.execute("INSERT INTO chat (_id, jid_row_id) VALUES (13, 5)")
+    db.execute("INSERT INTO message (_id, chat_row_id, sender_jid_row_id, text_data, timestamp) "
+               "VALUES (103, 13, 1, 'Card in status', 1700000000000)")
+    db.execute("INSERT INTO message_vcard VALUES (103, ?)", (VCARD,))
+    vcard(db, _collection(True, []), str(tmp_path), None, (None, ["15550001111"]), True)
+    assert {file.name for file in (tmp_path / "vCards").iterdir()} == {
+        "Cardinphonechat.vcf", "CardinunmappedLIDchat.vcf"}
+
+
 def test_missing_vcard_tables_raises_value_error(tmp_path):
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row

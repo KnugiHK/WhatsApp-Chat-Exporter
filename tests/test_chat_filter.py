@@ -292,3 +292,40 @@ def test_group_only_exclude_condition():
             WHERE 1=1 {condition}""")}
     # The matching group is dropped, everything else stays.
     assert selected == {"15550001111@s.whatsapp.net", WORK_JID}
+
+
+# Private, group and status messages, with the sender as the exporter reads it:
+# only messages other people sent to a group or posted as a status carry one.
+EXCLUDE_ROWS = [
+    ("private A", "15550001111@s.whatsapp.net", None, 0),
+    ("private B", "15550002222@s.whatsapp.net", None, 0),
+    ("A in group", FAMILY_JID, "15550001111@s.whatsapp.net", 1),
+    ("B in group", FAMILY_JID, "15550002222@s.whatsapp.net", 1),
+    ("me in group", FAMILY_JID, None, 1),
+    ("A in status", "status@broadcast", "15550001111@s.whatsapp.net", 5),
+    ("B in status", "status@broadcast", "15550002222@s.whatsapp.net", 5),
+    ("me in status", "status@broadcast", None, 5),
+]
+
+
+@pytest.mark.parametrize("platform", ["android", "ios"])
+@pytest.mark.parametrize("excluded, dropped", [
+    (["15550001111"], {"private A", "A in group", "A in status"}),
+    (["15550001111", "15550002222"],
+     {"private A", "private B", "A in group", "B in group", "A in status", "B in status"}),
+    (["15550009999"], set()),
+    ([FAMILY_JID], {"A in group", "B in group", "me in group"}),
+    (["15550001111", (FAMILY_JID, True)],
+     {"private A", "A in group", "B in group", "me in group", "A in status"}),
+])
+def test_phone_exclude_condition_drops_only_matches(platform, excluded, dropped):
+    db = sqlite3.connect(":memory:")
+    db.execute("CREATE TABLE m (body TEXT, chat_jid TEXT, sender_jid TEXT, type INTEGER, ZGROUPINFO INTEGER)")
+    db.executemany(
+        "INSERT INTO m VALUES (?, ?, ?, ?, ?)",
+        [(*row, 1 if row[3] == 1 else None) for row in EXCLUDE_ROWS])
+    condition = get_chat_condition(
+        excluded, False, ["chat_jid", "sender_jid"],
+        "m" if platform == "android" else "ZGROUPINFO", platform)
+    selected = {row[0] for row in db.execute(f"SELECT body FROM m WHERE 1=1 {condition}")}
+    assert selected == {row[0] for row in EXCLUDE_ROWS} - dropped

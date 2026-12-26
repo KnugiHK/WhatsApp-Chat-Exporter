@@ -1083,9 +1083,9 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_m
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "messages.needs_push")
     include_filter = get_chat_condition(
-        filter_chat[0], True, ["key_remote_jid", "group_sender_jid"], "jid", "android")
+        filter_chat[0], True, ["messages.key_remote_jid", "messages.remote_resource"], "jid", "android")
     exclude_filter = get_chat_condition(
-        filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid", "android")
+        filter_chat[1], False, ["messages.key_remote_jid", "messages.remote_resource"], "jid", "android")
 
     remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
     vcard_table = _determine_vcard_table(c, modern=False)
@@ -1125,9 +1125,9 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_m
 
     # Build the filter conditions
     chat_filter_include = get_chat_condition(
-        filter_chat[0], True, ["key_remote_jid", "jid_group.raw_string"], "jid", "android")
+        filter_chat[0], True, ["key_remote_jid", "group_sender_jid"], "jid", "android")
     chat_filter_exclude = get_chat_condition(
-        filter_chat[1], False, ["key_remote_jid", "jid_group.raw_string"], "jid", "android")
+        filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid", "android")
     date_filter = f'AND message.timestamp {filter_date}' if filter_date is not None else ''
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "broadcast")
