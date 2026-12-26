@@ -6,7 +6,9 @@ from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import Device
 
 import os
-from Whatsapp_Chat_Exporter.vcards_contacts import normalize_number, read_vcards_file, get_vcard_value
+from Whatsapp_Chat_Exporter.vcards_contacts import (
+    ContactsFromVCards, get_vcard_value, normalize_number, read_vcards_file
+)
 
 import re
 from dataclasses import dataclass
@@ -269,6 +271,19 @@ def test_multiple_numbers_keep_vcard_order(tmp_path):
     assert read_vcards_file(str(vcf_file), "852") == [
         (f"8529123450{i}", f"Alice ({i + 1})") for i in range(8)
     ]
+
+
+def test_same_number_in_several_vcards_is_one_chat(tmp_path):
+    vcf = tmp_path / "contacts.vcf"
+    vcf.write_text(
+        "BEGIN:VCARD\nFN:Alice\nTEL:+15550001111\nEND:VCARD\n"
+        "BEGIN:VCARD\nFN:Alice Work\nTEL:+15550001111\nEND:VCARD\n",
+        encoding="utf-8")
+    contacts = ContactsFromVCards()
+    contacts.load_vcf_file(str(vcf), "1")
+    data = ChatCollection()
+    contacts.enrich_from_vcards(data)
+    assert {jid: chat.name for jid, chat in data.items()} == {"15550001111@s.whatsapp.net": "Alice"}
 
 
 def test_grouping_mechanism():
