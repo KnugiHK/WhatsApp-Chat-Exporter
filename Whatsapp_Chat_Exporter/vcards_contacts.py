@@ -205,8 +205,8 @@ def process_vcard_entry(entry: str) -> dict | bool:
 
     return {
         "full_name": name,
-        # Remove duplications
-        "numbers": set(numbers),
+        # Remove duplications, keeping the order of the vCard
+        "numbers": list(dict.fromkeys(numbers)),
     }
 
 
