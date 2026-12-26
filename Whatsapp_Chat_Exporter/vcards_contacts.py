@@ -84,6 +84,30 @@ def _parse_vcard_line(line: str) -> tuple[str, dict[str, str], str] | None:
     return property_name, parameters, value
 
 
+def _unfold_lines(entry: str) -> list[str]:
+    """
+    Split a vCard entry into lines and join folded ones.
+
+    A line that starts with a space or a tab continues the previous line
+    (RFC 6350, section 3.2). The line after a quoted-printable soft break ("=")
+    is kept as it is.
+    """
+    if "\n " not in entry and "\n\t" not in entry:
+        return entry.splitlines()
+
+    lines: list[list[str]] = []
+    quoted_printable = False
+    for line in entry.splitlines():
+        if quoted_printable and lines[-1][-1].rstrip().endswith("="):
+            lines.append([line])
+        elif lines and line.startswith((" ", "\t")):
+            lines[-1].append(line[1:])
+        else:
+            quoted_printable = "QUOTED-PRINTABLE" in line.partition(":")[0].upper()
+            lines.append([line])
+    return ["".join(parts) for parts in lines]
+
+
 def get_vcard_value(entry: str, field_name: str) -> list[str]:
     """
     Scans the vCard entry for lines starting with the specific field_name 
@@ -95,7 +119,7 @@ def get_vcard_value(entry: str, field_name: str) -> list[str]:
     charset = "utf-8"
     values = []
 
-    for line in entry.splitlines():
+    for line in _unfold_lines(entry):
         line = line.strip()
         if cached_line:
             if line.endswith('='):
