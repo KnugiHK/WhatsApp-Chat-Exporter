@@ -256,6 +256,21 @@ def test_readVCardsFile():
     assert data[7][1] == "Racing Team (2)"
 
 
+def test_multiple_numbers_keep_vcard_order(tmp_path):
+    numbers = [f"+852 9123 450{i}" for i in range(8)]
+    tel_lines = [f"TEL;TYPE=CELL:{number}" for number in numbers]
+    # A repeated number is only counted once
+    tel_lines.insert(3, tel_lines[0])
+    vcf_file = tmp_path / "contacts.vcf"
+    vcf_file.write_text("\n".join([
+        "BEGIN:VCARD", "VERSION:3.0", "FN:Alice", *tel_lines, "END:VCARD", "",
+    ]), encoding="utf-8")
+
+    assert read_vcards_file(str(vcf_file), "852") == [
+        (f"8529123450{i}", f"Alice ({i + 1})") for i in range(8)
+    ]
+
+
 def test_grouping_mechanism():
     no_group_vcf = """
 BEGIN:VCARD
