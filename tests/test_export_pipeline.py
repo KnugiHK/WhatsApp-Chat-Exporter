@@ -175,6 +175,23 @@ def test_print_licenses_handles_characters_unavailable_in_console_encoding(
     assert output.getvalue().decode("cp950") == r"Copyright \xa9 2024"
 
 
+def test_banner_falls_back_when_stdout_cannot_encode_it(monkeypatch):
+    """Output sent to a file or a pipe on Windows is often cp1252, which lacks the banner's characters."""
+    output = io.BytesIO()
+    stdout = io.TextIOWrapper(output, encoding="cp1252", errors="strict")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    monkeypatch.setattr(sys, "argv", ["wtsexporter"])
+
+    with pytest.raises(SystemExit) as error:
+        exporter_main.main()
+
+    assert error.value.code == 2  # the missing device type, reported after the banner
+    stdout.flush()
+    assert output.getvalue().decode("cp1252").strip() == (
+        f"WhatsApp Chat Exporter {exporter_main.__version__}"
+    )
+
+
 def test_android(command_runner):
     ...
 
