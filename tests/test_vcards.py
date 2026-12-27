@@ -313,6 +313,22 @@ def test_escaped_characters_in_names(tmp_path, name_line, expected):
     assert read_vcards_file(str(vcf), "1") == [("15550100", expected)]
 
 
+@pytest.mark.parametrize("name_lines, expected", [
+    # Android writes empty N and FN lines for a contact that only has a company
+    (["N:", "FN:", "ORG:Acme Dental"], [("15550100", "Acme Dental")]),
+    (["N:;;;;", "FN:", "ORG:Acme Dental"], [("15550100", "Acme Dental")]),
+    (["N:;;;;", "ORG:Acme Dental"], [("15550100", "Acme Dental")]),
+    (["FN:", "N:Smith;John"], [("15550100", "Smith John")]),
+    (["N:;;;;", "FN:"], []),
+])
+def test_blank_name_fields_are_skipped(tmp_path, name_lines, expected):
+    vcf = tmp_path / "contacts.vcf"
+    vcf.write_text("\n".join([
+        "BEGIN:VCARD", "VERSION:3.0", *name_lines, "TEL;TYPE=CELL:+15550100", "END:VCARD", "",
+    ]), encoding="utf-8")
+    assert read_vcards_file(str(vcf), "1") == expected
+
+
 def test_create_number_to_name_dicts():
     pass
 
