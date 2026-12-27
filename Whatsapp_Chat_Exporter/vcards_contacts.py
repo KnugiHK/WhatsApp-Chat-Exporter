@@ -92,13 +92,13 @@ def _unfold_lines(entry: str) -> list[str]:
     (RFC 6350, section 3.2). The line after a quoted-printable soft break ("=")
     is kept as it is.
     """
-    if "\n " not in entry and "\n\t" not in entry:
+    if not any(seq in entry for seq in ("\n ", "\n\t", "\r ", "\r\t")):
         return entry.splitlines()
 
     lines: list[list[str]] = []
     quoted_printable = False
     for line in entry.splitlines():
-        if quoted_printable and lines[-1][-1].rstrip().endswith("="):
+        if lines and quoted_printable and lines[-1][-1].rstrip().endswith("="):
             lines.append([line])
         elif lines and line.startswith((" ", "\t")):
             lines[-1].append(line[1:])
