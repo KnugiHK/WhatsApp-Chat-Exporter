@@ -1009,10 +1009,11 @@ def main():
 
     # Print banner if not suppressed
     if not args.no_banner:
-        # Note: This may raise UnicodeEncodeError on Windows if the terminal
-        # doesn't support UTF-8 (e.g., Legacy CMD). Use a modern terminal
-        # or set PYTHONUTF8=1 in your environment.
-        print(WTSEXPORTER_BANNER)
+        try:
+            print(WTSEXPORTER_BANNER)
+        except UnicodeEncodeError:
+            # On Windows, output sent to a file or a pipe is often not UTF-8.
+            print(f"WhatsApp Chat Exporter {__version__}")
 
     if args.debug:
         setup_logging(logging.DEBUG)
