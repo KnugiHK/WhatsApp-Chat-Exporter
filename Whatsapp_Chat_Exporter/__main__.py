@@ -416,6 +416,9 @@ def validate_args(parser: ArgumentParser, args) -> None:
             "--media (-m) takes the path to the media folder, "
             f"not a file: {os.path.abspath(args.media)}"
         )
+    if (args.backup is not None) != (args.key is not None):
+        parser.error(
+            f"You must specify the backup file with -b and a key with -k")
 
     # JSON validation
     if args.json_per_chat and args.json and (
@@ -558,11 +561,6 @@ def setup_contact_store(args) -> ContactsFromVCards | None:
 
 def decrypt_android_backup(args) -> int:
     """Decrypt Android backup files and return error code."""
-    if args.key is None or args.backup is None:
-        logging.error(
-            f"You must specify the backup file with -b and a key with -k")
-        return 1
-
     logging.info(f"Decryption key specified, decrypting WhatsApp backup...")
 
     # Determine crypt type
