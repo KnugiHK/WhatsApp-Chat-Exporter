@@ -293,6 +293,28 @@ END:VCARD"""
     
 
 
+@pytest.mark.parametrize("version, lines, expected", [
+    # Long lines are folded: the next line starts with a space or a tab
+    ("3.0", ["FN:Александра Константиновна Рождественс", " кая-Преображенская"],
+     "Александра Константиновна Рождественская-Преображенская"),
+    ("3.0", ["FN:Alexandra Constan", "\ttina Smith"], "Alexandra Constantina Smith"),
+    ("3.0", ["FN:John ", " Smith"], "John Smith"),
+    ("3.0", ["FN:John", "  Smith"], "John Smith"),
+    ("3.0", ["item1.ORG:Acme", "  Dental", "  Berlin"], "Acme Dental Berlin"),
+    # The rest of another folded property is not a property of its own
+    ("3.0", ["NOTE:Her old name was", " FN: Wrong", " TEL:5550199", "FN:Right"], "Right"),
+    # A line break after "=" belongs to quoted-printable, not to folding
+    ("2.1", ["FN;ENCODING=QUOTED-PRINTABLE:=4A=6F=", "=68=6E"], "John"),
+    ("2.1", ["FN;ENCODING=QUOTED-PRINTABLE:Jo=", " =68=6E"], "John"),
+])
+def test_folded_lines(tmp_path, version, lines, expected):
+    vcf = tmp_path / "contacts.vcf"
+    vcf.write_text("\n".join([
+        "BEGIN:VCARD", f"VERSION:{version}", *lines, "TEL;TYPE=CELL:+15550100", "END:VCARD", "",
+    ]), encoding="utf-8")
+    assert read_vcards_file(str(vcf), "1") == [("15550100", expected)]
+
+
 @pytest.mark.parametrize("name_line, expected", [
     ("FN:John Smith\\, Jr.", "John Smith, Jr."),
     ("N:Smith\\, Jr.;John", "Smith, Jr. John"),
