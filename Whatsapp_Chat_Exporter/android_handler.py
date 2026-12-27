@@ -62,8 +62,7 @@ def contacts(db, data, enrich_from_vcards):
 
     with tqdm(total=total_row_number, desc="Processing contacts", unit="contact", leave=False) as pbar:
         while (row := _fetch_row_safely(c)) is not None:
-            # The database can hold several rows for one contact. As in the iOS
-            # handler, a later row fills in what the earlier ones left empty.
+            # The database can hold multiple rows per JID; merge missing fields like iOS.
             current_chat = data.get_chat(row["jid"])
             if current_chat is None:
                 current_chat = data.add_chat(row["jid"], ChatStore(Device.ANDROID))
