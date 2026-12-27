@@ -571,9 +571,7 @@ def decrypt_android_backup(args) -> int:
     elif "crypt15" in args.backup:
         crypt = Crypt.CRYPT15
     else:
-        logging.error(
-            f"Unknown backup format. The backup file must be crypt12, crypt14 or crypt15.")
-        return 1
+        return 3
 
     # Get key: a key file, or the 64-digit hex key (spaces allowed)
     keyfile_stream = False
@@ -584,12 +582,7 @@ def decrypt_android_backup(args) -> int:
     elif len(hex_key) == 64 and all(char in string.hexdigits for char in hex_key):
         key = bytes.fromhex(hex_key)
     else:
-        # Never include the value: it is the user's secret key, typically
-        # typed or pasted at the prompt, and error output ends up in logs.
-        logging.error(
-            "The key specified is neither a 64-digit hexadecimal key "
-            "nor an existing key file. Please check it for typos.")
-        return 1
+        return 4
 
     # Read backup
     db = open(args.backup, "rb").read()
@@ -631,17 +624,34 @@ def decrypt_android_backup(args) -> int:
 
 def handle_decrypt_error(error: int) -> None:
     """Handle decryption errors with appropriate messages."""
-    if error == 1:
-        logging.error("Dependencies of decrypt_backup and/or extract_encrypted_key"
-                      " are not present. For details, see README.md.")
-        exit(3)
-    elif error == 2:
-        logging.error("Failed when decompressing the decrypted backup. "
-                      "Possibly incorrect offsets used in decryption.")
-        exit(4)
-    else:
-        logging.error("Unknown error occurred.")
-        exit(5)
+    match error:
+        case 1:
+            logging.error(
+                "Dependencies of decrypt_backup and/or extract_encrypted_key"
+                " are not present. For details, see README.md."
+            )
+            exit(3)
+        case 2:
+            logging.error(
+                "Failed when decompressing the decrypted backup. "
+                "Possibly incorrect offsets used in decryption."
+            )
+            exit(4)
+        case 3:
+            logging.error(
+                "Unknown backup format. The backup file must be crypt12, "
+                "crypt14 or crypt15."
+            )
+            exit(2)
+        case 4:
+            logging.error(
+                "The key specified is neither a 64-digit hexadecimal key "
+                "nor an existing key file. Please check it for typos."
+            )
+            exit(3)
+        case _:
+            logging.error("Unknown error occurred.")
+            exit(5)
 
 
 def process_contacts(args, data: ChatCollection, wa_default: bool) -> None:

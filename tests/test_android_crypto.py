@@ -198,7 +198,7 @@ def test_invalid_key_is_rejected_without_echoing_it(tmp_path, caplog, capsys, ke
 
     captured = capsys.readouterr()
     output = caplog.text + captured.out + captured.err + str(result)
-    assert result == 1
+    assert result == 4
     assert key not in output
     assert key[2:20] not in output
 
