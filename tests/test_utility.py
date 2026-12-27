@@ -472,12 +472,12 @@ class TestGetChatCondition:
     def test_exclude_with_jid_android(self):
         """Test excluding chats with JID for Android platform"""
         result = get_chat_condition(["1234567890"], False, ["phone", "name"], "jid", "android")
-        assert result == "AND ( phone NOT LIKE '%1234567890%' AND (name NOT LIKE '%1234567890%' AND jid.type == 1))"
+        assert result == "AND ( phone NOT LIKE '%1234567890%' AND IFNULL(name, '') NOT LIKE '%1234567890%')"
 
     def test_exclude_with_jid_ios(self):
         """Test excluding chats with JID for iOS platform"""
         result = get_chat_condition(["1234567890"], False, ["phone", "name"], "jid", "ios")
-        assert result == "AND ( phone NOT LIKE '%1234567890%' AND (name NOT LIKE '%1234567890%' AND jid IS NOT NULL))"
+        assert result == "AND ( phone NOT LIKE '%1234567890%' AND IFNULL(name, '') NOT LIKE '%1234567890%')"
 
     def test_multiple_chats_with_jid_android(self):
         """Test multiple chats with JID for Android platform"""
@@ -488,7 +488,7 @@ class TestGetChatCondition:
     def test_multiple_chats_exclude_with_jid_android(self):
         """Test excluding multiple chats with JID for Android platform"""
         result = get_chat_condition(["1234567890", "0987654321"], False, ["phone", "name"], "jid", "android")
-        expected = "AND ( phone NOT LIKE '%1234567890%' AND (name NOT LIKE '%1234567890%' AND jid.type == 1) AND phone NOT LIKE '%0987654321%' AND (name NOT LIKE '%0987654321%' AND jid.type == 1))"
+        expected = "AND ( phone NOT LIKE '%1234567890%' AND IFNULL(name, '') NOT LIKE '%1234567890%' AND phone NOT LIKE '%0987654321%' AND IFNULL(name, '') NOT LIKE '%0987654321%')"
         assert result == expected
 
     def test_invalid_column_count_with_jid(self):
@@ -562,7 +562,7 @@ class TestGetChatCondition:
         result = get_chat_condition(
             ["1234567890", ("987654321", True)], False, ["phone", "name"], "jid", "android")
         assert result == ("AND ( phone NOT LIKE '%1234567890%'"
-                          " AND (name NOT LIKE '%1234567890%' AND jid.type == 1)"
+                          " AND IFNULL(name, '') NOT LIKE '%1234567890%'"
                           " AND NOT (phone LIKE '%987654321%' AND jid.type == 1))")
 
     def test_group_only_entries_skipped_without_group_context(self):

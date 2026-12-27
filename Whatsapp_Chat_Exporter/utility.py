@@ -777,7 +777,9 @@ def get_chat_condition(
             if include:
                 group_condition = f" OR ({columns[1]} {operator} '%{chat}%' AND {is_group_condition})"
             else:
-                group_condition = f" AND ({columns[1]} {operator} '%{chat}%' AND {is_group_condition})"
+                # The sender is NULL for private and own messages, which must stay.
+                # Not limited to groups: status posts carry a sender as well.
+                group_condition = f" AND IFNULL({columns[1]}, '') {operator} '%{chat}%'"
             conditions.append(group_condition)
 
     if not conditions:
