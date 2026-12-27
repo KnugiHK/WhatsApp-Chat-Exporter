@@ -1012,7 +1012,6 @@ def main():
         try:
             print(WTSEXPORTER_BANNER)
         except UnicodeEncodeError:
-            # On Windows, output sent to a file or a pipe is often not UTF-8.
             print(f"WhatsApp Chat Exporter {__version__}")
 
     if args.debug:
