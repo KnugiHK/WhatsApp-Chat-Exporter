@@ -336,7 +336,11 @@ class ChatStore:
         self.status = other.status or self.status
 
         # Merge messages
-        self._messages.update(other._messages)
+        for id, message in other._messages.items():
+            existing = self._messages.get(id)
+            if existing is not None and existing.key_id == message.key_id:
+                message.keep_media_of(existing)
+            self._messages[id] = message
 
 
 class Message:
@@ -424,6 +428,19 @@ class Message:
         self.reactions = {}
         self.poll = None
         self.edited = False
+
+    def keep_media_of(self, existing: Message) -> None:
+        """Keep the media file of an earlier export if this message lost it.
+
+        Args:
+            existing (Message): The same message in the earlier export
+        """
+        # "media" as the MIME type marks a file that is not in the export
+        if self.mime == "media" and existing.media and existing.mime != "media":
+            for key in ("data", "mime", "meta", "file_name", "file_size", "file_type"):
+                # Exports of older versions have no file name, size and type
+                if getattr(existing, key) is not None:
+                    setattr(self, key, getattr(existing, key))
 
     def to_json(self) -> dict[str, Any]:
         """Convert message to JSON-serializable dict."""

@@ -560,6 +560,76 @@ def test_incremental_merge_media_copy(mock_filesystem):
         assert mock_filesystem["makedirs"].call_count >= 2  # At least target dir and media dir
         assert mock_filesystem["copy2"].call_count == 2  # Two media files copied
 
+
+def _merge_media_message(tmp_path, target_message, source_message):
+    """Merge two exports of one chat with a single media message; return the merged message."""
+    for folder, message in (("target", target_message), ("source", source_message)):
+        (tmp_path / folder).mkdir()
+        chat = {"type": "android", "name": "Friend", "messages": {"1": {
+            "from_me": False, "timestamp": 1463926635, "time": "10:17", "key_id": "KEY1",
+            "media": True, **message}}}
+        (tmp_path / folder / "result.json").write_text(
+            json.dumps({"12345678@s.whatsapp.net": chat}), encoding="utf-8")
+
+    incremental_merge(str(tmp_path / "source"), str(tmp_path / "target"), "WhatsApp", None, False)
+
+    merged = json.loads((tmp_path / "target" / "result.json").read_text(encoding="utf-8"))
+    return merged["12345678@s.whatsapp.net"]["messages"]["1"]
+
+
+EXPORTED_MEDIA = {"data": "Media/IMG-1.jpg", "mime": "image/jpeg", "meta": False,
+                  "file_name": "IMG-1.jpg", "file_size": 665, "file_type": "JPG"}
+MISSING_MEDIA = {"data": "The media is missing", "mime": "media", "meta": True}
+
+
+def test_incremental_merge_keeps_media_deleted_from_device(tmp_path):
+    """A file that is gone from the device must stay linked in the target"""
+    merged = _merge_media_message(
+        tmp_path, EXPORTED_MEDIA, {**MISSING_MEDIA, "reactions": {"You": "\U0001f44d"}})
+
+    assert {key: merged[key] for key in EXPORTED_MEDIA} == EXPORTED_MEDIA
+    # The rest of the message still comes from the newer export
+    assert merged["reactions"] == {"You": "\U0001f44d"}
+
+
+def test_incremental_merge_keeps_title_missing_in_older_export(tmp_path):
+    """The title of a document is not lost if the target comes from a version that did not save it"""
+    older = {"data": "Media/DOC-1.pdf", "mime": "application/pdf", "meta": False}
+
+    merged = _merge_media_message(tmp_path, older, {**MISSING_MEDIA, "file_name": "Contract final"})
+
+    assert merged["data"] == "Media/DOC-1.pdf"
+    assert merged["file_name"] == "Contract final"
+
+
+def test_incremental_merge_takes_media_found_later(tmp_path):
+    """A file that only the newer export has replaces the missing media marker"""
+    merged = _merge_media_message(tmp_path, MISSING_MEDIA, EXPORTED_MEDIA)
+
+    assert {key: merged[key] for key in EXPORTED_MEDIA} == EXPORTED_MEDIA
+
+
+def test_incremental_merge_takes_newer_media(tmp_path):
+    """A file that both exports have is taken from the newer one"""
+    newer = {**EXPORTED_MEDIA, "data": "Media/IMG-2.jpg", "file_name": "IMG-2.jpg"}
+
+    merged = _merge_media_message(tmp_path, EXPORTED_MEDIA, newer)
+
+    assert {key: merged[key] for key in newer} == newer
+
+
+@pytest.mark.parametrize("target_message", [
+    {**EXPORTED_MEDIA, "key_id": "KEY2"},  # Another message with the same row ID
+    {"media": False, "data": None},  # Not a media message in the earlier export
+    {**MISSING_MEDIA, "data": "The media has not been downloaded"},
+])
+def test_incremental_merge_keeps_marker_without_earlier_media(tmp_path, target_message):
+    """The missing media marker stays if the target has no file for the message"""
+    merged = _merge_media_message(tmp_path, target_message, MISSING_MEDIA)
+
+    assert merged["data"] == "The media is missing"
+
+
 # JSON UTF-8 output
 
 """JSON output is UTF-8 whatever the system's default encoding is.
