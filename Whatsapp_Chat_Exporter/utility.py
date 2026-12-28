@@ -894,7 +894,7 @@ def log_missing_media(missing: int, looked_up: int, media_folder: str) -> None:
     if missing == 0:
         return
     logging.warning(
-        f"{missing} of {looked_up} media files were not found in {os.path.abspath(media_folder)}. "
+        f"{missing} of {looked_up} media files were not found in {os.path.abspath(media_folder)}.\n"
         'The output shows them as "The media is missing".'
     )
 
