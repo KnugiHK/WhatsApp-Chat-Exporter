@@ -1140,8 +1140,10 @@ def check_jid_map(db: sqlite3.Connection) -> bool:
     return cursor.fetchone() is not None
 
 
-def get_lid_map(db):
+def get_lid_map(db, jid_map_exists):
     """Map LID users to their phone number JIDs using the jid_map table."""
+    if not jid_map_exists:
+        return {}
     query = """
         SELECT lid.user AS lid_user, pn.raw_string AS pn_jid
         FROM jid_map

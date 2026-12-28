@@ -705,9 +705,10 @@ def process_messages(args, data: ChatCollection) -> None:
             message_handler = android_handler
             jid_map_exists = check_jid_map(db)
             data.set_system("jid_map_exists", jid_map_exists)
-            data.set_system("lid_map", get_lid_map(db) if jid_map_exists else {})
-            data.set_system("message_mentions_sql",
-                            get_message_mentions_selection(jid_map_exists),
+            data.set_system("lid_map", get_lid_map(db, jid_map_exists))
+            data.set_system(
+                "message_mentions_sql",
+                get_message_mentions_selection(jid_map_exists),
             )
             data.set_system("reaction_sql", get_reactions_selection(jid_map_exists))
             data.set_system("transcription_selection",

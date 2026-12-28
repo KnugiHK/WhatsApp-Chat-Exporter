@@ -450,7 +450,7 @@ def test_get_message_mentions_with_display_name_and_lid_map():
     ]
 
     data = ChatCollection()
-    data.set_system("lid_map", get_lid_map(db))
+    data.set_system("lid_map", get_lid_map(db, True))
     data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice"))
     lid_map = data.get_system("lid_map")
     assert _resolve_mentions("Hi @aliceee and @15550002222", data, lid_map, mentions_map[100]) == (
@@ -536,7 +536,7 @@ def test_get_lid_map():
         INSERT INTO jid VALUES (2, '15550001111', 's.whatsapp.net', '15550001111@s.whatsapp.net');
         INSERT INTO jid_map VALUES (1, 2);
     """)
-    assert get_lid_map(db) == {"11111111111111": NAMED_PN_JID}
+    assert get_lid_map(db, True) == {"11111111111111": NAMED_PN_JID}
     db.close()
 
 
@@ -562,7 +562,7 @@ def test_get_lid_map_ignores_null_lid_or_pn():
 
         INSERT INTO jid_map VALUES (1, 2), (3, 4), (5, 6), (7, 8);
     """)
-    assert get_lid_map(db) == {"11111111111111": NAMED_PN_JID}
+    assert get_lid_map(db, True) == {"11111111111111": NAMED_PN_JID}
     db.close()
 
 # Android reactions
