@@ -56,8 +56,6 @@ def contacts(db, data, enrich_from_vcards):
             logging.warning(
                 "No contacts profiles found in the default database, consider using --enrich-from-vcards for adopting names from exported contacts from Google")
         return False
-    else:
-        logging.info(f"Processed {total_row_number} contacts")
 
     c.execute(
         "SELECT jid, COALESCE(display_name, wa_name) as display_name, status FROM wa_contacts;")
