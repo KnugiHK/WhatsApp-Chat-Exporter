@@ -115,7 +115,6 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
         except Exception as e:
             raise e
 
-    data.set_system("lid_map", _get_lid_map(db) if data.get_system("jid_map_exists") else {})
 
     with tqdm(total=total_row_number, desc="Processing messages", unit="msg", leave=False) as pbar:
         while (content := _fetch_row_safely(content_cursor)) is not None:
@@ -580,16 +579,6 @@ def _format_message_text(text):
     return text
 
 
-def _get_lid_map(db):
-    """Map LID users to their phone number JIDs using the jid_map table."""
-    query = """
-        SELECT lid.user AS lid_user, pn.raw_string AS pn_jid
-        FROM jid_map
-            INNER JOIN jid lid
-                ON jid_map.lid_row_id = lid._id
-            INNER JOIN jid pn
-                ON jid_map.jid_row_id = pn._id
-        WHERE lid.user IS NOT NULL AND pn.raw_string IS NOT NULL
     """
     with closing(db.cursor()) as c:
         c.execute(query)

@@ -7,11 +7,11 @@ from Whatsapp_Chat_Exporter.android_handler import (
     create_txt,
 )
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
-from Whatsapp_Chat_Exporter.utility import Device
+from Whatsapp_Chat_Exporter.utility import Device, get_lid_map
 
 import sqlite3
 import pytest
-from Whatsapp_Chat_Exporter.android_handler import _get_lid_map, _resolve_mentions
+from Whatsapp_Chat_Exporter.android_handler import _resolve_mentions
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore
 from Whatsapp_Chat_Exporter.utility import Device
 

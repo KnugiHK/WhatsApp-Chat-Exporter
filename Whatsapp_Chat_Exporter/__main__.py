@@ -17,7 +17,7 @@ from Whatsapp_Chat_Exporter.utility import APPLE_TIME, Crypt, get_call_log_selec
 from Whatsapp_Chat_Exporter.utility import readable_to_bytes, safe_name, bytes_to_readable
 from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, check_update
 from Whatsapp_Chat_Exporter.utility import telegram_json_format, convert_time_unit, DbType, FilterType
-from Whatsapp_Chat_Exporter.utility import build_chat_filter, check_jid_map
+from Whatsapp_Chat_Exporter.utility import build_chat_filter, check_jid_map, get_lid_map
 from Whatsapp_Chat_Exporter.utility import get_transcription_selection, get_media_caption_selection
 from Whatsapp_Chat_Exporter.utility import validate_media_folder, Device
 from argparse import ArgumentParser, SUPPRESS
@@ -697,7 +697,9 @@ def process_messages(args, data: ChatCollection) -> None:
         # Process messages
         if args.android:
             message_handler = android_handler
-            data.set_system("jid_map_exists", check_jid_map(db))
+            jid_map_exists = check_jid_map(db)
+            data.set_system("jid_map_exists", jid_map_exists)
+            data.set_system("lid_map", get_lid_map(db) if jid_map_exists else {})
             data.set_system("transcription_selection",
                             get_transcription_selection(db))
             data.set_system("media_caption_selection",

@@ -19,6 +19,7 @@ from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
 from typing import Any, NamedTuple
 from enum import StrEnum, IntEnum
 from pathlib import Path
+from contextlib import closing
 
 MAX_SIZE = 4 * 1024 * 1024  # Default 4MB
 LARGE_HTML_SIZE = 25 * 1024 * 1024  # Browsers may not display files much larger than this in full
@@ -1114,6 +1115,22 @@ def check_jid_map(db: sqlite3.Connection) -> bool:
     cursor.execute(
         "SELECT name FROM sqlite_master WHERE type='table' AND name='jid_map'")
     return cursor.fetchone() is not None
+
+
+def get_lid_map(db):
+    """Map LID users to their phone number JIDs using the jid_map table."""
+    query = """
+        SELECT lid.user AS lid_user, pn.raw_string AS pn_jid
+        FROM jid_map
+            INNER JOIN jid lid
+                ON jid_map.lid_row_id = lid._id
+            INNER JOIN jid pn
+                ON jid_map.jid_row_id = pn._id
+        WHERE lid.user IS NOT NULL AND pn.raw_string IS NOT NULL
+    """
+    with closing(db.cursor()) as c:
+        c.execute(query)
+        return {row["lid_user"]: row["pn_jid"] for row in c.fetchall()}
 
 
 def get_jid_map_join(jid_map_exists: bool) -> str:
