@@ -680,6 +680,29 @@ def _resolve_filter_entries(
     return entries or None
 
 
+def get_reactions_selection(jid_map_exists: bool) -> OptionalSQL:
+    """Returns the SQL selection and join for reaction sender/chat JID mappings."""
+    if not jid_map_exists:
+            return OptionalSQL(
+                selection="""jid.raw_string as sender_jid_raw,
+                    chat_jid.raw_string as chat_jid_raw""",
+                join="",
+            )
+
+    return OptionalSQL(
+        selection="""COALESCE(sender_pn.raw_string, jid.raw_string) as sender_jid_raw,
+            COALESCE(chat_pn.raw_string, chat_jid.raw_string) as chat_jid_raw""",
+        join="""LEFT JOIN jid_map AS sender_map
+            ON message_add_on.sender_jid_row_id = sender_map.lid_row_id
+        LEFT JOIN jid sender_pn
+            ON sender_map.jid_row_id = sender_pn._id
+        LEFT JOIN jid_map AS chat_map
+            ON chat.jid_row_id = chat_map.lid_row_id
+        LEFT JOIN jid chat_pn
+            ON chat_map.jid_row_id = chat_pn._id"""
+    )
+    
+
 def build_chat_filter(db, args) -> tuple[list[str | tuple[str, bool]] | None, list[str | tuple[str, bool]] | None]:
     """Build chat filter entries from CLI arguments, resolving group names to JIDs."""
     include = _resolve_filter_entries(
@@ -1133,14 +1156,10 @@ def get_lid_map(db):
         return {row["lid_user"]: row["pn_jid"] for row in c.fetchall()}
 
 
-def get_jid_map_join(jid_map_exists: bool) -> str:
-    """
-    Returns the SQL JOIN statements for jid_map table.
-    """
-    if not jid_map_exists:
-        return ""
-    else:
-        return """LEFT JOIN jid_map as jid_map_global
+def get_jid_map_sql(jid_map_exists: bool) -> tuple[OptionalSQL, OptionalSQL]:
+    """Return optional SQL selections and joins for chat and sender JIDs."""
+    if jid_map_exists:
+        join = """LEFT JOIN jid_map as jid_map_global
                     ON chat.jid_row_id = jid_map_global.lid_row_id
                 LEFT JOIN jid lid_global
                     ON jid_map_global.jid_row_id = lid_global._id
@@ -1148,41 +1167,39 @@ def get_jid_map_join(jid_map_exists: bool) -> str:
                     ON message.sender_jid_row_id = jid_map_group.lid_row_id
                 LEFT JOIN jid lid_group
                     ON jid_map_group.jid_row_id = lid_group._id"""
-
-
-def get_jid_map_selection(jid_map_exists: bool) -> tuple:
-    """
-    Returns the SQL selection statements for jid_map table.
-    """
-    if not jid_map_exists:
-        return "jid_global.raw_string", "jid_group.raw_string"
+        remote_selection = "COALESCE(lid_global.raw_string, jid_global.raw_string)"
+        group_selection = "COALESCE(lid_group.raw_string, jid_group.raw_string)"
     else:
-        return (
-            "COALESCE(lid_global.raw_string, jid_global.raw_string)",
-            "COALESCE(lid_group.raw_string, jid_group.raw_string)"
-        )
+        join = ""
+        remote_selection = "jid_global.raw_string"
+        group_selection = "jid_group.raw_string"
+    return (
+        OptionalSQL(selection=remote_selection, join=join),
+        OptionalSQL(selection=group_selection, join=join),
+    )
 
 
-def get_transcription_selection(db: sqlite3.Connection) -> str:
+def get_transcription_selection(db: sqlite3.Connection) -> OptionalSQL:
     """
     Returns the SQL selection statement for transcription text based on the database schema.
 
     Args:
         db (sqlite3.Connection): The SQLite database connection.
     Returns:
-        str: The SQL selection statement for transcription.
+        OptionalSQL: The SQL selection statement for transcription.
     """
     cursor = db.cursor()
     cursor.execute("PRAGMA table_info(message_media)")
     columns = [row[1] for row in cursor.fetchall()]
 
     if "raw_transcription_text" in columns:
-        return "message_media.raw_transcription_text AS transcription_text"
+        selection = "message_media.raw_transcription_text AS transcription_text"
     else:
-        return "NULL AS transcription_text"
+        selection = "NULL AS transcription_text"
+    return OptionalSQL(selection=selection, join="")
 
 
-def get_media_caption_selection(db: sqlite3.Connection) -> str:
+def get_media_caption_selection(db: sqlite3.Connection) -> OptionalSQL:
     """
     Returns the SQL selection statement for the media caption based on the database schema.
 
@@ -1191,16 +1208,18 @@ def get_media_caption_selection(db: sqlite3.Connection) -> str:
     Args:
         db (sqlite3.Connection): The SQLite database connection.
     Returns:
-        str: The SQL selection statement for the media caption.
+        OptionalSQL: The SQL selection statement for the media caption.
     """
     cursor = db.cursor()
     cursor.execute("PRAGMA table_info(message_media)")
     columns = [row[1] for row in cursor.fetchall()]
 
     if "media_caption" in columns:
-        return "message_media.media_caption AS media_caption"
+        selection = "message_media.media_caption AS media_caption"
     else:
-        return "NULL AS media_caption"
+        selection = "NULL AS media_caption"
+    return OptionalSQL(selection=selection, join="")
+
 
 def get_call_log_selection(db: sqlite3.Connection) -> OptionalSQL:
     """
@@ -1209,7 +1228,7 @@ def get_call_log_selection(db: sqlite3.Connection) -> OptionalSQL:
     Args:
         db (sqlite3.Connection): The SQLite database connection.
     Returns:
-        CallLogSQL: The SQL selection statement and join clause for the call log.
+        OptionalSQL: The SQL selection statement and join clause for the call log.
     """
     cursor = db.cursor()
     cursor.execute(

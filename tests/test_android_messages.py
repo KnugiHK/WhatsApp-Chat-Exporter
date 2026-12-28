@@ -7,7 +7,12 @@ from Whatsapp_Chat_Exporter.android_handler import (
     create_txt,
 )
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
-from Whatsapp_Chat_Exporter.utility import Device, get_lid_map, get_message_mentions_selection
+from Whatsapp_Chat_Exporter.utility import (
+    Device,
+    get_lid_map,
+    get_message_mentions_selection,
+    get_reactions_selection,
+)
 
 import sqlite3
 import pytest
@@ -603,6 +608,7 @@ def _collection(jid_map_exists, private_chat_jid=PRIVATE_PN_JID):
     """Chats keyed the way the message query keys them (phone number JID when jid_map resolves a LID)."""
     data = ChatCollection()
     data.set_system("jid_map_exists", jid_map_exists)
+    data.set_system("reaction_sql", get_reactions_selection(jid_map_exists))
     for chat_jid, message_id in ((GROUP_JID, 1000), (private_chat_jid, 1001)):
         chat = data.add_chat(chat_jid, ChatStore(Device.ANDROID))
         chat.add_message(message_id, Message(from_me=False, timestamp=1700000000, time=1700000000, key_id=message_id))

@@ -7,7 +7,7 @@ from Whatsapp_Chat_Exporter.android_handler import (
     _get_messages_cursor_new, _process_single_message
 )
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, Message, Timing
-from Whatsapp_Chat_Exporter.utility import get_call_log_selection
+from Whatsapp_Chat_Exporter.utility import OptionalSQL, get_call_log_selection
 
 CONTACT_JID = "15550001111@s.whatsapp.net"
 
@@ -62,8 +62,8 @@ def _export(db):
     data = ChatCollection()
     c = db.cursor()
     cursor = _get_messages_cursor_new(
-        c, False, None, [None, None], "NULL AS transcription_text", False,
-        "NULL AS media_caption", get_call_log_selection(db))
+        c, False, None, [None, None], OptionalSQL("NULL AS transcription_text", ""), False,
+        OptionalSQL("NULL AS media_caption", ""), get_call_log_selection(db))
     while (row := cursor.fetchone()) is not None:
         _process_single_message(data, row, True, Timing(0), lid_map={}, mentions_map={}, quoted_mentions_map={})
     return data.get_chat(CONTACT_JID)

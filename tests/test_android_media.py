@@ -3,7 +3,12 @@ from mimetypes import MimeTypes
 import pytest
 from Whatsapp_Chat_Exporter.android_handler import _process_single_media, _process_single_message
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
-from Whatsapp_Chat_Exporter.utility import Device, JidType, get_media_caption_selection
+from Whatsapp_Chat_Exporter.utility import (
+    Device,
+    JidType,
+    OptionalSQL,
+    get_media_caption_selection,
+)
 
 from unittest.mock import patch
 from Whatsapp_Chat_Exporter import android_handler
@@ -139,8 +144,11 @@ def test_deleted_message_shows_no_media_caption():
 
 
 @pytest.mark.parametrize("columns, expected", [
-    ("message_row_id INTEGER, media_caption TEXT", "message_media.media_caption AS media_caption"),
-    ("message_row_id INTEGER", "NULL AS media_caption"),
+    (
+        "message_row_id INTEGER, media_caption TEXT",
+        OptionalSQL("message_media.media_caption AS media_caption", ""),
+    ),
+    ("message_row_id INTEGER", OptionalSQL("NULL AS media_caption", "")),
 ])
 def test_media_caption_selection(columns, expected):
     db = sqlite3.connect(":memory:")

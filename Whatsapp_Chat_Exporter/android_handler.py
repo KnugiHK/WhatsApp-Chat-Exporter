@@ -13,13 +13,12 @@ from contextlib import closing
 from base64 import b64decode, b64encode
 from collections import defaultdict
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
-from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_join
+from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_sql
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
 from Whatsapp_Chat_Exporter.utility import (
     get_status_location,
     get_tailwind_location,
     convert_time_unit,
-    get_jid_map_selection,
     OptionalSQL,
     _to_html_media_path,
     log_missing_media
@@ -176,16 +175,15 @@ def _get_message_count(cursor, filter_empty, filter_date, filter_chat, jid_map_e
         empty_filter = get_cond_for_empty(
             filter_empty, "key_remote_jid", "broadcast")
         date_filter = f'AND timestamp {filter_date}' if filter_date is not None else ''
-        remote_jid_selection, group_jid_selection = get_jid_map_selection(
-            jid_map_exists)
+        remote_jid_sql, group_jid_sql = get_jid_map_sql(jid_map_exists)
         include_filter = get_chat_condition(
             filter_chat[0], True, ["key_remote_jid", "group_sender_jid"], "jid", "android")
         exclude_filter = get_chat_condition(
             filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid", "android")
 
         cursor.execute(f"""SELECT count(),
-                        {remote_jid_selection} as key_remote_jid,
-                        {group_jid_selection} as group_sender_jid
+                        {remote_jid_sql.selection} as key_remote_jid,
+                        {group_jid_sql.selection} as group_sender_jid
                       FROM message
                         LEFT JOIN chat
                             ON chat._id = message.chat_row_id
@@ -195,7 +193,7 @@ def _get_message_count(cursor, filter_empty, filter_date, filter_chat, jid_map_e
                             ON jid_global._id = chat.jid_row_id
                         LEFT JOIN jid jid_group
                             ON jid_group._id = message.sender_jid_row_id
-                        {get_jid_map_join(jid_map_exists)}
+                        {remote_jid_sql.join}
                       WHERE 1=1
                         {empty_filter}
                         {date_filter}
@@ -285,23 +283,22 @@ def _get_messages_cursor_new(
     filter_empty,
     filter_date,
     filter_chat,
-    transcription_selection,
+    transcription_sql: OptionalSQL,
     jid_map_exists,
-    media_caption_selection,
-    call_log_sql
+    media_caption_sql: OptionalSQL,
+    call_log_sql: OptionalSQL
 ):
     """Get cursor for new database schema."""
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "broadcast")
     date_filter = f'AND message.timestamp {filter_date}' if filter_date is not None else ''
-    remote_jid_selection, group_jid_selection = get_jid_map_selection(
-        jid_map_exists)
+    remote_jid_sql, group_jid_sql = get_jid_map_sql(jid_map_exists)
     include_filter = get_chat_condition(
         filter_chat[0], True, ["key_remote_jid", "group_sender_jid"], "jid_global", "android")
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["key_remote_jid", "group_sender_jid"], "jid_global", "android")
 
-    cursor.execute(f"""SELECT {remote_jid_selection} as key_remote_jid,
+    cursor.execute(f"""SELECT {remote_jid_sql.selection} as key_remote_jid,
                             message._id,
                             message.from_me as key_from_me,
                             message.timestamp,
@@ -316,7 +313,7 @@ def _get_messages_cursor_new(
                             message.key_id,
                             message_quoted.text_data as quoted_data,
                             message.message_type as media_wa_type,
-                            {group_jid_selection} as group_sender_jid,
+                            {group_jid_sql.selection} as group_sender_jid,
                             chat.subject as chat_subject,
                             missed_call_logs.video_call,
                             {call_log_sql.selection}
@@ -336,8 +333,8 @@ def _get_messages_cursor_new(
                                 WHEN receipt_user.played_timestamp > 0 THEN receipt_user.played_timestamp
                                 ELSE receipt_user.played_timestamp
                             END AS read_timestamp,
-                            {transcription_selection},
-                            {media_caption_selection}
+                            {transcription_sql.selection},
+                            {media_caption_sql.selection}
                     FROM message
                         LEFT JOIN message_quoted
                             ON message_quoted.message_row_id = message._id
@@ -370,7 +367,7 @@ def _get_messages_cursor_new(
                         LEFT JOIN receipt_user
                             ON receipt_user.message_row_id = message._id
                         {call_log_sql.join}
-                        {get_jid_map_join(jid_map_exists)}
+                        {remote_jid_sql.join}
                     WHERE key_remote_jid <> '-1'
                         {empty_filter}
                         {date_filter}
@@ -803,29 +800,15 @@ def _get_reactions(db, data):
 
         logging.info("Processing reactions...", extra={"clear": True})
 
-        # Resolve LIDs to phone number JIDs the same way messages are keyed (see get_jid_map_join),
+        # Resolve LIDs to phone number JIDs the same way messages are keyed,
         # so reactors match message senders and reactions in LID-keyed chats are not dropped.
-        if data.get_system("jid_map_exists"):
-            sender_selection = "COALESCE(sender_pn.raw_string, jid.raw_string)"
-            chat_selection = "COALESCE(chat_pn.raw_string, chat_jid.raw_string)"
-            jid_map_join = """LEFT JOIN jid_map AS sender_map
-                    ON message_add_on.sender_jid_row_id = sender_map.lid_row_id
-                LEFT JOIN jid sender_pn
-                    ON sender_map.jid_row_id = sender_pn._id
-                LEFT JOIN jid_map AS chat_map
-                    ON chat.jid_row_id = chat_map.lid_row_id
-                LEFT JOIN jid chat_pn
-                    ON chat_map.jid_row_id = chat_pn._id"""
-        else:
-            sender_selection, chat_selection, jid_map_join = "jid.raw_string", "chat_jid.raw_string", ""
-
+        reaction_sql = data.get_system("reaction_sql")
         c.execute(f"""
             SELECT
                 message_add_on.parent_message_row_id,
                 message_add_on_reaction.reaction,
                 message_add_on.from_me,
-                {sender_selection} as sender_jid_raw,
-                {chat_selection} as chat_jid_raw,
+                {reaction_sql.selection},
                 message_add_on_reaction.sender_timestamp
             FROM message_add_on
                 INNER JOIN message_add_on_reaction 
@@ -836,7 +819,7 @@ def _get_reactions(db, data):
                     ON message_add_on.chat_row_id = chat._id
                 LEFT JOIN jid chat_jid 
                     ON chat.jid_row_id = chat_jid._id
-                {jid_map_join}
+                {reaction_sql.join}
         """)
     except sqlite3.OperationalError:
         logging.warning(
@@ -1257,13 +1240,13 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_m
     exclude_filter = get_chat_condition(
         filter_chat[1], False, ["messages.key_remote_jid", "messages.remote_resource"], "jid", "android")
 
-    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    remote_jid_sql, group_sender_sql = get_jid_map_sql(jid_map_exists)
     vcard_table = _determine_vcard_table(c, modern=False)
     query = f"""SELECT message_row_id,
-                    {remote_jid_selection} as key_remote_jid,
+                    {remote_jid_sql.selection} as key_remote_jid,
                     vcard,
                     messages.media_name,
-                    {group_sender_selection} as group_sender_jid
+                    {group_sender_sql.selection} as group_sender_jid
                 FROM {vcard_table}
                     INNER JOIN messages
                         ON {vcard_table}.message_row_id = messages._id
@@ -1275,7 +1258,7 @@ def _execute_vcard_query_legacy(c, filter_date, filter_chat, filter_empty, jid_m
                         ON jid_global._id = chat.jid_row_id
                     LEFT JOIN jid jid_group
                         ON jid_group._id = messages.remote_resource
-                    {get_jid_map_join(jid_map_exists)}
+                    {remote_jid_sql.join}
              WHERE 1=1
                 {empty_filter}
                 {date_filter}
@@ -1302,13 +1285,13 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_m
     empty_filter = get_cond_for_empty(
         filter_empty, "key_remote_jid", "broadcast")
 
-    remote_jid_selection, group_sender_selection = get_jid_map_selection(jid_map_exists)
+    remote_jid_sql, group_sender_sql = get_jid_map_sql(jid_map_exists)
     vcard_table = _determine_vcard_table(c, modern=True)
     query = f"""SELECT message_row_id,
-                {remote_jid_selection} as key_remote_jid,
+                {remote_jid_sql.selection} as key_remote_jid,
                 vcard,
                 message.text_data as media_name,
-                {group_sender_selection} as group_sender_jid
+                {group_sender_sql.selection} as group_sender_jid
              FROM {vcard_table}
                 INNER JOIN message
                     ON {vcard_table}.message_row_id = message._id
@@ -1320,7 +1303,7 @@ def _execute_vcard_query_modern(c, filter_date, filter_chat, filter_empty, jid_m
                     ON jid_global._id = chat.jid_row_id
                 LEFT JOIN jid jid_group
                     ON jid_group._id = message.sender_jid_row_id
-                {get_jid_map_join(jid_map_exists)}
+                {remote_jid_sql.join}
             WHERE 1=1
                 {empty_filter}
                 {date_filter}

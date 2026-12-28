@@ -18,6 +18,7 @@ from Whatsapp_Chat_Exporter.utility import (
     Crypt,
     get_call_log_selection,
     get_message_mentions_selection,
+    get_reactions_selection,
 )
 from Whatsapp_Chat_Exporter.utility import readable_to_bytes, safe_name, bytes_to_readable
 from Whatsapp_Chat_Exporter.utility import import_from_json, incremental_merge, check_update
@@ -708,6 +709,7 @@ def process_messages(args, data: ChatCollection) -> None:
             data.set_system("message_mentions_sql",
                             get_message_mentions_selection(jid_map_exists),
             )
+            data.set_system("reaction_sql", get_reactions_selection(jid_map_exists))
             data.set_system("transcription_selection",
                             get_transcription_selection(db))
             data.set_system("media_caption_selection",
