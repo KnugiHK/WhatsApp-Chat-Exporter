@@ -105,7 +105,7 @@ def _row(message_type, text_data, media_caption=None):
 def _single(content):
     data = ChatCollection()
     data.set_system("lid_map", {})
-    _process_single_message(data, content, True, Timing(0))
+    _process_single_message(data, content, True, Timing(0), lid_map={}, mentions_map={}, quoted_mentions_map={})
     return data, data.get_chat(CHAT).get_message(1)
 
 

@@ -11,6 +11,7 @@ from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from contextlib import closing
 from base64 import b64decode, b64encode
+from collections import defaultdict
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_join
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
@@ -19,6 +20,7 @@ from Whatsapp_Chat_Exporter.utility import (
     get_tailwind_location,
     convert_time_unit,
     get_jid_map_selection,
+    OptionalSQL,
     _to_html_media_path,
     log_missing_media
 )
@@ -115,11 +117,29 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
         except Exception as e:
             raise e
 
+    message_mentions_sql = data.get_system("message_mentions_sql")
+    message_mentions_map = (
+        _get_message_mentions(db, "message_mentions", message_mentions_sql)
+        if table_message
+        else {}
+    )
+    message_quoted_mentions_map = (
+        _get_message_mentions(db, "message_quoted_mentions", message_mentions_sql)
+        if table_message
+        else {}
+    )
 
     with tqdm(total=total_row_number, desc="Processing messages", unit="msg", leave=False) as pbar:
         while (content := _fetch_row_safely(content_cursor)) is not None:
             _process_single_message(
-                data, content, table_message, timezone_offset)
+                data,
+                content,
+                table_message,
+                timezone_offset,
+                lid_map=data.get_system("lid_map"),
+                mentions_map=message_mentions_map,
+                quoted_mentions_map=message_quoted_mentions_map
+            )
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     _get_reactions(db, data)
@@ -212,6 +232,7 @@ def _get_messages_cursor_legacy(cursor, filter_empty, filter_date, filter_chat):
                             messages.key_id,
                             messages_quotes.data as quoted_data,
                             messages.media_caption,
+                            messages.mentioned_jids,
                             missed_call_logs.video_call,
                             chat.subject as chat_subject,
                             message_system.action_type,
@@ -376,8 +397,23 @@ def _fetch_row_safely(cursor):
             continue
 
 
-def _process_single_message(data, content, table_message, timezone_offset):
+def _process_single_message(
+    data,
+    content,
+    table_message,
+    timezone_offset,
+    *,
+    lid_map=None,
+    mentions_map=None,
+    quoted_mentions_map=None,
+):
     """Process a single message row."""
+    if table_message and any(m is None for m in (mentions_map, quoted_mentions_map, lid_map)):
+        raise ValueError(
+            "lid_map, mentions_map, quoted_mentions_map "
+            "must not be None when table_message is True"
+        )
+    
     if content["key_remote_jid"] is None:
         return
 
@@ -449,10 +485,16 @@ def _process_single_message(data, content, table_message, timezone_offset):
         # Real message
         _process_regular_message(message, content, table_message)
 
-    # Show @mentions of LIDs the same way as message senders
-    message.data = _resolve_mentions(message.data, data)
-    message.caption = _resolve_mentions(message.caption, data)
-    message.quoted_data = _resolve_mentions(message.quoted_data, data)
+    if table_message:
+        msg_mentions = mentions_map.get(content["_id"])
+        quoted_mentions = quoted_mentions_map.get(content["_id"])
+    else:
+        msg_mentions = _parse_mentioned_jids(content["mentioned_jids"])
+        quoted_mentions = None
+
+    message.data = _resolve_mentions(message.data, data, lid_map, msg_mentions)
+    message.caption = _resolve_mentions(message.caption, data, lid_map, msg_mentions)
+    message.quoted_data = _resolve_mentions(message.quoted_data, data, lid_map, quoted_mentions)
 
     current_chat.add_message(content["_id"], message)
 
@@ -579,26 +621,172 @@ def _format_message_text(text):
     return text
 
 
+def _parse_mentioned_jids(value):
+    """Parse legacy messages.mentioned_jids into an ordered list of JID strings."""
+    if not isinstance(value, str) or not value.strip():
+        return []
+    return [jid for part in value.split(",") if (jid := part.strip())]
+
+
+def _get_message_mentions(db, table_name, pn_jid_sql: OptionalSQL):
+    """Preload mention metadata keyed by message_row_id for modern schemas."""
+    query = f"""
+        SELECT {table_name}.message_row_id AS message_row_id,
+               j.raw_string AS jid_raw,
+               j.user AS jid_user,
+               {pn_jid_sql.selection},
+               {table_name}.display_name AS display_name
+        FROM {table_name}
+            INNER JOIN jid j
+                ON j._id = {table_name}.jid_row_id
+            {pn_jid_sql.join}
+        WHERE {table_name}.jid_row_id IS NOT NULL AND {table_name}.jid_row_id > 0
+        ORDER BY {table_name}._id ASC
     """
-    with closing(db.cursor()) as c:
-        c.execute(query)
-        return {row["lid_user"]: row["pn_jid"] for row in c.fetchall()}
+    try:
+        with closing(db.cursor()) as c:
+            c.execute(query)
+            mentions_map: dict[object, list[dict[str, object]]] = defaultdict(list)
+            for msg_id, jid_raw, jid_user, pn_jid, display_name in c.fetchall():
+                mentions_map[msg_id].append({
+                    "jid_raw": jid_raw,
+                    "jid_user": jid_user,
+                    "pn_jid": pn_jid,
+                    "display_name": display_name,
+                })
+            return mentions_map
+    except sqlite3.OperationalError as e:
+        logging.warning(
+            f'Could not obtain {table_name} table; returning empty mentions map.'
+        )
+        logging.debug(
+            f'Failed query in _get_message_mentions for {table_name} ({e}):\n{query}',
+            exc_info=True,
+        )
+        return {}
 
 
-def _resolve_mentions(text, data):
-    """Replace @<LID> mentions in text with the contact name or phone number, as used for message senders."""
-    lid_map = data.get_system("lid_map")
-    if not isinstance(text, str) or not lid_map or "@" not in text:
-        return text
+def _mention_label(jid, data, lid_map, pn_jid=None):
+    """Resolve a mentioned JID to its contact-book name, falling back to its phone number."""
+    if not jid and not pn_jid:
+        return None
 
-    def replace(match):
-        pn_jid = lid_map.get(match.group(1))
-        if pn_jid is None:
-            return match.group(0)
+    resolved_jid = pn_jid
+    if resolved_jid is None and isinstance(jid, str):
+        user, _, server = jid.partition("@")
+        if server == "lid" and user in lid_map and lid_map[user] is not None:
+            resolved_jid = lid_map[user]
+
+    for candidate in (resolved_jid, jid):
+        if candidate and candidate in data:
+            name = data.get_chat(candidate).name
+            if name:
+                return name
+
+    target = resolved_jid or jid
+    if isinstance(target, str) and "@" in target:
+        return target.split("@", 1)[0]
+    return None
+
+
+def _resolve_digits(digits, data, lid_map):
+    pn_jid = lid_map.get(digits)
+    if pn_jid is not None:
         name = data.get_chat(pn_jid).name if pn_jid in data else None
         return "@" + (name or pn_jid.split("@")[0])
+    candidate = f"{digits}@s.whatsapp.net"
+    if candidate in data:
+        name = data.get_chat(candidate).name
+        if name:
+            return "@" + name
+    return "@" + digits
 
-    return _MENTION_RE.sub(replace, text)
+
+def _normalize_mention_entry(mention):
+    """Normalize a raw mention entry into (jid_raw, jid_user, pn_jid, display_name)."""
+    if isinstance(mention, str):
+        jid_raw = mention.strip()
+        jid_user = jid_raw.split("@", 1)[0] if "@" in jid_raw else jid_raw
+        return jid_raw, jid_user, None, None
+
+    if isinstance(mention, dict):
+        jid_raw = mention.get("jid_raw")
+        jid_user = mention.get("jid_user")
+        pn_jid = mention.get("pn_jid")
+        display_name = mention.get("display_name")
+        if not jid_user and isinstance(jid_raw, str) and "@" in jid_raw:
+            jid_user = jid_raw.split("@", 1)[0]
+        return jid_raw, jid_user, pn_jid, display_name
+
+    logging.debug(
+        "Skipping unexpected mention entry of type %s: %r",
+        type(mention).__name__,
+        mention,
+    )
+    return None
+
+
+def _build_mention_alias_map(mentions, data, lid_map):
+    """Map known mention aliases (display names, JID users, phone users, labels) to labels."""
+    alias_to_label = {}
+    for mention in mentions or ():
+        normalized = _normalize_mention_entry(mention)
+        if normalized is None:
+            continue
+
+        jid_raw, jid_user, pn_jid, display_name = normalized
+        label = _mention_label(jid_raw, data, lid_map, pn_jid=pn_jid)
+        if not label:
+            continue
+
+        resolved_pn = pn_jid if pn_jid is not None else lid_map.get(jid_user)
+        pn_user = (
+            resolved_pn.split("@", 1)[0]
+            if isinstance(resolved_pn, str) and "@" in resolved_pn
+            else None
+        )
+        for alias in (display_name, jid_user, pn_user, label):
+            if alias and isinstance(alias, str):
+                alias_to_label.setdefault(alias, label)
+
+    return alias_to_label
+
+
+def _resolve_mentions(text, data, lid_map, mentions=None):
+    """Replace @<alias>, @<LID>, or @<phone-number> mentions using metadata 
+       and contact-book names. Falling back to regex/phone matching.
+
+    Args:
+        text: Message text to resolve, or ``None`` if no text is present.
+        data: Chat collection containing chats/contacts (and system fallbacks if used).
+        lid_map: Mapping from LID identifiers to phone-number JIDs. Must be a
+            populated or empty ``dict`` (never ``None``).
+        mentions: Optional list of mention metadata entries for the message.
+
+    Returns:
+        The text with resolvable mentions replaced, or ``None`` when ``text`` is ``None``.
+    """
+    if not isinstance(lid_map, dict):
+        raise TypeError("lid_map must be a dict (empty or populated)")
+    if not isinstance(text, str) or "@" not in text:
+        return text
+
+    alias_to_label = _build_mention_alias_map(mentions, data, lid_map)
+    if not alias_to_label:
+        return _MENTION_RE.sub(lambda m: _resolve_digits(m.group(1), data, lid_map), text)
+
+    alias_group = "|".join(
+        re.escape(a) for a in sorted(alias_to_label, key=len, reverse=True)
+    )
+    pattern = re.compile(rf"(?<!\w)@((?P<alias>{alias_group})(?!\w)|(?P<digits>\d+)\b)")
+
+    def replace(match):
+        alias = match.group("alias")
+        if alias is not None:
+            return "@" + alias_to_label[alias]
+        return _resolve_digits(match.group("digits"), data, lid_map)
+
+    return pattern.sub(replace, text)
 
 
 def _get_reactions(db, data):

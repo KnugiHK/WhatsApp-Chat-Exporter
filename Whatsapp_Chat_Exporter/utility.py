@@ -1235,6 +1235,20 @@ def get_call_log_selection(db: sqlite3.Connection) -> OptionalSQL:
     return OptionalSQL(selection=call_log_selection, join=call_log_join)
 
 
+def get_message_mentions_selection(jid_map_exists: bool) -> OptionalSQL:
+    """Returns the SQL selection and join for message mention JID mappings."""
+    if jid_map_exists:
+        selection = "pn.raw_string AS pn_jid"
+        join = """LEFT JOIN jid_map
+                ON jid_map.lid_row_id = j._id
+           LEFT JOIN jid pn
+                ON pn._id = jid_map.jid_row_id"""
+    else:
+        selection = "NULL AS pn_jid"
+        join = ""
+    return OptionalSQL(selection=selection, join=join)
+
+
 def setup_template(template: str | None, no_avatar: bool, experimental: bool = False) -> jinja2.Template:
     """
     Sets up the Jinja2 template environment and loads the template.

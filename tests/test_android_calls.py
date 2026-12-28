@@ -65,7 +65,7 @@ def _export(db):
         c, False, None, [None, None], "NULL AS transcription_text", False,
         "NULL AS media_caption", get_call_log_selection(db))
     while (row := cursor.fetchone()) is not None:
-        _process_single_message(data, row, True, Timing(0))
+        _process_single_message(data, row, True, Timing(0), lid_map={}, mentions_map={}, quoted_mentions_map={})
     return data.get_chat(CONTACT_JID)
 
 

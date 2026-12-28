@@ -7,11 +7,17 @@ from Whatsapp_Chat_Exporter.android_handler import (
     create_txt,
 )
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
-from Whatsapp_Chat_Exporter.utility import Device, get_lid_map
+from Whatsapp_Chat_Exporter.utility import Device, get_lid_map, get_message_mentions_selection
 
 import sqlite3
 import pytest
-from Whatsapp_Chat_Exporter.android_handler import _resolve_mentions
+from Whatsapp_Chat_Exporter.android_handler import (
+    _get_message_mentions,
+    _get_messages_cursor_legacy,
+    _mention_label,
+    _parse_mentioned_jids,
+    _resolve_mentions,
+)
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore
 from Whatsapp_Chat_Exporter.utility import Device
 
@@ -212,35 +218,307 @@ def data():
 
 
 def test_mention_resolved_to_contact_name(data):
-    assert _resolve_mentions("Hi @11111111111111, see above", data) == "Hi @Alice, see above"
+    assert _resolve_mentions("Hi @11111111111111, see above", data, data.get_system("lid_map")) == "Hi @Alice, see above"
 
 
 def test_mention_resolved_to_phone_number_without_contact_name(data):
-    assert _resolve_mentions("@22222222222222 thanks", data) == "@15550002222 thanks"
+    assert _resolve_mentions("@22222222222222 thanks", data, data.get_system("lid_map")) == "@15550002222 thanks"
 
 
 def test_unknown_numbers_are_left_untouched(data):
     text = "Call @33333333333333 or 11111111111111 before 10:00"
-    assert _resolve_mentions(text, data) == text
+    assert _resolve_mentions(text, data, data.get_system("lid_map")) == text
 
 
 def test_false_positive_email_and_embedded_at_not_resolved(data):
     """Ensure emails or embedded @<digits> do not leak contact names/phone numbers."""
     text = "Email support@11111111111111.com or user@22222222222222org and check @11111111111111abc"
-    assert _resolve_mentions(text, data) == text
+    assert _resolve_mentions(text, data, data.get_system("lid_map")) == text
 
 
 def test_no_lid_map_or_no_text():
     data = ChatCollection()
-    assert _resolve_mentions("Hi @11111111111111", data) == "Hi @11111111111111"
-    assert _resolve_mentions(None, data) is None
+    assert _resolve_mentions("Hi @11111111111111", data, {}) == "Hi @11111111111111"
+    assert _resolve_mentions(None, data, {}) is None
 
 
 def test_resolve_mentions_with_null_pn_in_lid_map():
     """Ensure a NULL/None pn_jid in lid_map does not crash and leaves the text untouched."""
     data = ChatCollection()
     data.set_system("lid_map", {"11111111111111": None, None: NAMED_PN_JID})
-    assert _resolve_mentions("Hi @11111111111111", data) == "Hi @11111111111111"
+    assert _resolve_mentions("Hi @11111111111111", data, data.get_system("lid_map")) == "Hi @11111111111111"
+
+
+@pytest.mark.parametrize("lid_map", [{}, {"11111111111111": NAMED_PN_JID}])
+def test_phone_number_mention_resolves_to_vcard_contact_name(lid_map):
+    """An imported vCard name should replace @<phone number> mentions.
+
+    Old schemas have no jid_map (empty lid_map); newer schemas can still store a
+    mention as a phone number rather than a LID. In both cases the contact is
+    stored under <number>@s.whatsapp.net, so the mention should show the name.
+    """
+    data = ChatCollection()
+    data.set_system("lid_map", lid_map)
+    data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice"))
+
+    assert _resolve_mentions("Hi @15550001111, see above", data, lid_map) == "Hi @Alice, see above"
+
+
+def test_phone_number_mention_without_name_is_left_untouched():
+    """Unknown phone numbers or chats with name=None stay as-is."""
+    data = ChatCollection()
+    data.add_chat(UNNAMED_PN_JID, ChatStore(Device.ANDROID, None))
+
+    assert _resolve_mentions("Hi @15550002222 and @15550009999", data, {}) == "Hi @15550002222 and @15550009999"
+
+
+# Metadata-backed mention resolution (legacy & modern)
+
+
+def test_parse_mentioned_jids_formats():
+    assert _parse_mentioned_jids(None) == []
+    assert _parse_mentioned_jids("") == []
+    assert _parse_mentioned_jids("   ") == []
+    assert _parse_mentioned_jids(NAMED_PN_JID) == [NAMED_PN_JID]
+    assert _parse_mentioned_jids(f"{NAMED_PN_JID}, 11111111111111@lid") == [
+        NAMED_PN_JID,
+        "11111111111111@lid",
+    ]
+    assert _parse_mentioned_jids(f"{NAMED_PN_JID},{UNNAMED_PN_JID},") == [
+        NAMED_PN_JID,
+        UNNAMED_PN_JID,
+    ]
+    # Non-string values return [] rather than crashing
+    assert _parse_mentioned_jids(12345) == []
+
+
+def test_mention_label_prefers_contact_book_and_handles_lid():
+    data = ChatCollection()
+    data.set_system("lid_map", {"11111111111111": NAMED_PN_JID, "22222222222222": UNNAMED_PN_JID})
+    data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice"))
+
+    assert _mention_label("11111111111111@lid", data, data.get_system("lid_map")) == "Alice"
+    assert _mention_label(NAMED_PN_JID, data, data.get_system("lid_map")) == "Alice"
+    assert _mention_label("22222222222222@lid", data, data.get_system("lid_map")) == "15550002222"
+    assert _mention_label(UNNAMED_PN_JID, data, data.get_system("lid_map")) == "15550002222"
+    assert _mention_label(None, data, data.get_system("lid_map")) is None
+
+
+def test_metadata_mentions_display_name_and_prefix_collision():
+    data = ChatCollection()
+    alice_short_jid = "15550003333@s.whatsapp.net"
+    data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice Long"))
+    data.add_chat(alice_short_jid, ChatStore(Device.ANDROID, "Al Short"))
+
+    mentions = [
+        {"jid_raw": alice_short_jid, "jid_user": "15550003333", "pn_jid": None, "display_name": "alice"},
+        {"jid_raw": NAMED_PN_JID, "jid_user": "15550001111", "pn_jid": None, "display_name": "aliceee"},
+    ]
+    text = "Hi @aliceee, @alice, and @aliceee!\nEmail me@alice.com or @aliceabc"
+    assert _resolve_mentions(text, data, {}, mentions) == (
+        "Hi @Alice Long, @Al Short, and @Alice Long!\nEmail me@alice.com or @aliceabc"
+    )
+
+
+def test_metadata_mentions_spaces_and_no_double_substitution():
+    data = ChatCollection()
+    bob_jid = "15550004444@s.whatsapp.net"
+    # Saved name contains another mention-like token; single-pass regex must not re-resolve it
+    data.set_system("lid_map", {"11111111111111": NAMED_PN_JID})
+    data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice"))
+    data.add_chat(bob_jid, ChatStore(Device.ANDROID, "@11111111111111"))
+
+    mentions = [
+        {"jid_raw": bob_jid, "jid_user": "15550004444", "pn_jid": None, "display_name": "Bob Smith"},
+    ]
+    lid_map = data.get_system("lid_map")
+    assert _resolve_mentions("Hey @Bob Smith and @11111111111111", data, lid_map, mentions) == (
+        "Hey @@11111111111111 and @Alice"
+    )
+
+
+def test_metadata_mentions_lid_and_fallback_behavior():
+    data = ChatCollection()
+    data.set_system("lid_map", {"11111111111111": NAMED_PN_JID})
+    data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice"))
+    data.add_chat(UNNAMED_PN_JID, ChatStore(Device.ANDROID, "Bob"))
+
+    # Legacy-style JID list referencing a LID mapped to a named PN
+    legacy_mentions = _parse_mentioned_jids("11111111111111@lid")
+    lid_map = data.get_system("lid_map")
+    assert _resolve_mentions("Hi @15550001111 and @15550002222", data, lid_map, legacy_mentions) == (
+        "Hi @Alice and @Bob"
+    )
+    # Empty/unparsable metadata falls back to existing regex resolver
+    assert _resolve_mentions("Hi @15550001111", data, lid_map, _parse_mentioned_jids("bad")) == (
+        "Hi @Alice"
+    )
+    # Unknown mention untouched even when metadata exists
+    assert _resolve_mentions("Hi @unknown", data, lid_map, legacy_mentions) == "Hi @unknown"
+
+
+def test_legacy_cursor_returns_mentioned_jids():
+    base_schema = """
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY, raw_string TEXT, type INTEGER);
+        CREATE TABLE chat (_id INTEGER PRIMARY KEY, jid_row_id INTEGER, subject TEXT);
+        CREATE TABLE messages (
+            _id INTEGER PRIMARY KEY,
+            key_remote_jid TEXT,
+            key_from_me INTEGER,
+            timestamp INTEGER,
+            data TEXT,
+            status INTEGER,
+            edit_version INTEGER,
+            thumb_image BLOB,
+            remote_resource TEXT,
+            media_wa_type INTEGER,
+            latitude REAL,
+            longitude REAL,
+            quoted_row_id INTEGER,
+            key_id TEXT,
+            media_caption TEXT,
+            received_timestamp INTEGER,
+            read_device_timestamp INTEGER,
+            needs_push INTEGER,
+            mentioned_jids TEXT
+        );
+        CREATE TABLE messages_quotes (_id INTEGER PRIMARY KEY, key_id TEXT, data TEXT);
+        CREATE TABLE missed_call_logs (message_row_id INTEGER, video_call INTEGER);
+        CREATE TABLE message_system (message_row_id INTEGER, action_type INTEGER);
+        CREATE TABLE message_system_group (message_row_id INTEGER, is_me_joined INTEGER);
+        CREATE TABLE message_system_number_change (message_row_id INTEGER, old_jid_row_id INTEGER, new_jid_row_id INTEGER);
+        CREATE TABLE receipt_user (message_row_id INTEGER, receipt_timestamp INTEGER, read_timestamp INTEGER, played_timestamp INTEGER);
+        INSERT INTO jid VALUES (1, '120363000000000000@g.us', 1);
+    """
+
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript(base_schema)
+    db.execute(
+        "INSERT INTO messages (_id, key_remote_jid, key_from_me, timestamp, data, status, media_wa_type, key_id, needs_push, mentioned_jids) "
+        "VALUES (1, '120363000000000000@g.us', 0, 1700000000, 'Hi @15550001111', 0, 0, 'k1', 0, ?)",
+        (NAMED_PN_JID,),
+    )
+    cur = _get_messages_cursor_legacy(db.cursor(), False, None, (None, None))
+    assert _parse_mentioned_jids(cur.fetchone()["mentioned_jids"]) == [NAMED_PN_JID]
+    db.close()
+
+
+def test_get_message_mentions_with_display_name_and_lid_map():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, server TEXT, raw_string TEXT);
+        CREATE TABLE jid_map (lid_row_id INTEGER, jid_row_id INTEGER);
+        CREATE TABLE message_mentions (
+            _id INTEGER PRIMARY KEY,
+            message_row_id INTEGER,
+            jid_row_id INTEGER,
+            display_name TEXT
+        );
+        INSERT INTO jid VALUES (1, '11111111111111', 'lid', '11111111111111@lid');
+        INSERT INTO jid VALUES (2, '15550001111', 's.whatsapp.net', '15550001111@s.whatsapp.net');
+        INSERT INTO jid VALUES (3, '15550002222', 's.whatsapp.net', '15550002222@s.whatsapp.net');
+        INSERT INTO jid_map VALUES (1, 2);
+        INSERT INTO message_mentions VALUES (10, 100, 1, 'aliceee');
+        INSERT INTO message_mentions VALUES (11, 100, 3, NULL);
+        INSERT INTO message_mentions VALUES (12, 100, 0, 'ignored_zero');
+        INSERT INTO message_mentions VALUES (13, 100, NULL, 'ignored_null');
+    """)
+
+    mentions_map = _get_message_mentions(
+        db, "message_mentions", get_message_mentions_selection(True))
+    assert list(mentions_map.keys()) == [100]
+    assert mentions_map[100] == [
+        {
+            "jid_raw": "11111111111111@lid",
+            "jid_user": "11111111111111",
+            "pn_jid": NAMED_PN_JID,
+            "display_name": "aliceee",
+        },
+        {
+            "jid_raw": UNNAMED_PN_JID,
+            "jid_user": "15550002222",
+            "pn_jid": None,
+            "display_name": None,
+        },
+    ]
+
+    data = ChatCollection()
+    data.set_system("lid_map", get_lid_map(db))
+    data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice"))
+    lid_map = data.get_system("lid_map")
+    assert _resolve_mentions("Hi @aliceee and @15550002222", data, lid_map, mentions_map[100]) == (
+        "Hi @Alice and @15550002222"
+    )
+    db.close()
+
+
+def test_get_message_mentions_missing_table():
+    db = sqlite3.connect(":memory:")
+    assert _get_message_mentions(
+        db, "message_mentions", get_message_mentions_selection(False)) == {}
+    db.close()
+
+
+def test_get_message_mentions_without_jid_map():
+    db = sqlite3.connect(":memory:")
+    db.row_factory = sqlite3.Row
+    db.executescript("""
+        CREATE TABLE jid (_id INTEGER PRIMARY KEY, user TEXT, raw_string TEXT);
+        CREATE TABLE message_mentions (
+            _id INTEGER PRIMARY KEY,
+            message_row_id INTEGER,
+            jid_row_id INTEGER,
+            display_name TEXT
+        );
+        INSERT INTO jid VALUES (1, '15550001111', '15550001111@s.whatsapp.net');
+        INSERT INTO message_mentions VALUES (1, 100, 1, 'Alice');
+    """)
+
+    mentions_map = _get_message_mentions(
+        db, "message_mentions", get_message_mentions_selection(False))
+    assert mentions_map[100][0]["pn_jid"] is None
+    db.close()
+
+
+def test_multiple_and_punctuated_mentions_with_mixed_lid_phone_unknown():
+    """Resolve every valid mention in one message without touching unknown/emails."""
+    bob_jid = "15550003333@s.whatsapp.net"
+    data = ChatCollection()
+    data.set_system("lid_map", {"11111111111111": NAMED_PN_JID, "22222222222222": UNNAMED_PN_JID})
+    data.add_chat(NAMED_PN_JID, ChatStore(Device.ANDROID, "Alice"))
+    data.add_chat(UNNAMED_PN_JID, ChatStore(Device.ANDROID, None))
+    data.add_chat(bob_jid, ChatStore(Device.ANDROID, "Bob"))
+
+    text = (
+        "(@11111111111111) hi @15550001111, ping @15550003333!\n"
+        "second line: @22222222222222, @15550009999 and email me@15550001111.com; "
+        "repeat @15550003333."
+    )
+    expected = (
+        "(@Alice) hi @Alice, ping @Bob!\n"
+        "second line: @15550002222, @15550009999 and email me@15550001111.com; "
+        "repeat @Bob."
+    )
+    assert _resolve_mentions(text, data, data.get_system("lid_map")) == expected
+
+
+def test_mentions_after_real_vcard_enrichment_without_jid_map():
+    """vCard-enriched contacts resolve even when lid_map / jid_map is absent."""
+    from Whatsapp_Chat_Exporter.vcards_contacts import ContactsFromVCards
+
+    data = ChatCollection()
+    store = ContactsFromVCards()
+    store.contact_mapping = [
+        ("15550001111", "Alice"),
+        ("15550003333", "Bob"),
+    ]
+    store.enrich_from_vcards(data)
+
+    text = "@15550001111 & @15550003333: see (@15550001111), not @15550009999 or test@15550001111.com"
+    expected = "@Alice & @Bob: see (@Alice), not @15550009999 or test@15550001111.com"
+    assert _resolve_mentions(text, data, {}) == expected
 
 
 def test_get_lid_map():
@@ -253,7 +531,7 @@ def test_get_lid_map():
         INSERT INTO jid VALUES (2, '15550001111', 's.whatsapp.net', '15550001111@s.whatsapp.net');
         INSERT INTO jid_map VALUES (1, 2);
     """)
-    assert _get_lid_map(db) == {"11111111111111": NAMED_PN_JID}
+    assert get_lid_map(db) == {"11111111111111": NAMED_PN_JID}
     db.close()
 
 
@@ -279,7 +557,7 @@ def test_get_lid_map_ignores_null_lid_or_pn():
 
         INSERT INTO jid_map VALUES (1, 2), (3, 4), (5, 6), (7, 8);
     """)
-    assert _get_lid_map(db) == {"11111111111111": NAMED_PN_JID}
+    assert get_lid_map(db) == {"11111111111111": NAMED_PN_JID}
     db.close()
 
 # Android reactions
