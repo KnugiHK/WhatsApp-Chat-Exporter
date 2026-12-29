@@ -317,26 +317,26 @@ class ChatStore:
         """Get all message keys in the chat."""
         return self._messages.keys()
 
-    def merge_with(self, other: ChatStore):
+    def merge_with(self, incoming: ChatStore):
         """Merge another ChatStore into this one.
 
         Args:
             other (ChatStore): The ChatStore to merge with
 
         """
-        if not isinstance(other, ChatStore):
+        if not isinstance(incoming, ChatStore):
             raise TypeError("Can only merge with another ChatStore object")
 
         # Update fields if they are not None in the other ChatStore
-        self.name = other.name or self.name
-        self.type = other.type or self.type
-        self.my_avatar = other.my_avatar or self.my_avatar
-        self.their_avatar = other.their_avatar or self.their_avatar
-        self.their_avatar_thumb = other.their_avatar_thumb or self.their_avatar_thumb
-        self.status = other.status or self.status
+        self.name = incoming.name or self.name
+        self.type = incoming.type or self.type
+        self.my_avatar = incoming.my_avatar or self.my_avatar
+        self.their_avatar = incoming.their_avatar or self.their_avatar
+        self.their_avatar_thumb = incoming.their_avatar_thumb or self.their_avatar_thumb
+        self.status = incoming.status or self.status
 
         # Merge messages
-        for id, message in other._messages.items():
+        for id, message in incoming._messages.items():
             existing = self._messages.get(id)
             if existing is not None and existing.key_id == message.key_id:
                 message.keep_media_of(existing)
