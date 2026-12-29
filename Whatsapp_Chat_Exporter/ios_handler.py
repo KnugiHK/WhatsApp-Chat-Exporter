@@ -904,14 +904,21 @@ def process_vcard_item(content, path, data, media_folder):
 
     message = data.get_chat(
         content["ZCONTACTJID"]).get_message(content["ZMESSAGE"])
-    for name, file_path in zip(vcard_names, file_paths):
-        link = Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(name)}</a>')
+    # Unlike Android (which stores one vCard per SQL row), iOS packs multiple
+    # vCards for a message into a single delimiter-separated row, so all links
+    # in this row can be joined at once in O(N) without external buffering.
+    links = [
+        Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(name or "Undefined vCard File")}</a>')
+        for name, file_path in zip(vcard_names, file_paths)
+    ]
+    if links:
+        joined = Markup("<br>").join(links)
         if message.mime == "text/x-vcard" and message.data:
-            message.data = message.data + Markup("<br>") + link
+            message.data = message.data + Markup("<br>") + joined
         else:
             message.data = (
                 Markup("This media include the following vCard file(s):<br>")
-                + link
+                + joined
             )
             message.mime = "text/x-vcard"
     message.media = True
