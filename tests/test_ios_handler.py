@@ -679,7 +679,7 @@ class TestMentionResolution:
             );
             CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT);
             CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT, ZPUSHNAME TEXT);
-            CREATE TABLE ZWAMEDIAITEM (ZMESSAGE INTEGER, ZTITLE TEXT);
+            CREATE TABLE ZWAMEDIAITEM (ZMESSAGE INTEGER, ZTITLE TEXT, ZMETADATA BLOB);
             CREATE TABLE ZWAMESSAGE (
                 Z_PK INTEGER PRIMARY KEY,
                 ZCHATSESSION INTEGER,
@@ -689,7 +689,6 @@ class TestMentionResolution:
                 ZMESSAGETYPE INTEGER,
                 ZGROUPEVENTTYPE INTEGER,
                 ZGROUPMEMBER INTEGER,
-                ZMETADATA BLOB,
                 ZSTANZAID TEXT,
                 ZSENTDATE REAL,
                 ZPUSHNAME TEXT,
@@ -698,11 +697,11 @@ class TestMentionResolution:
             INSERT INTO ZWACHATSESSION VALUES (1, '123@s.whatsapp.net', 'Alice', NULL);
             INSERT INTO ZWAMESSAGE VALUES (
                 1, 1, 0, 100, 'Ping @85299990000 and @99999999999999',
-                0, 0, NULL, NULL, 'M1', NULL, NULL, '85299990000@s.whatsapp.net'
+                0, 0, NULL, 'M1', NULL, NULL, '85299990000@s.whatsapp.net'
             );
             INSERT INTO ZWAMESSAGE VALUES (
                 2, 1, 0, 101, 'Again',
-                0, 0, NULL, NULL, 'M2', NULL, NULL, '99999999999999@lid'
+                0, 0, NULL, 'M2', NULL, NULL, '99999999999999@lid'
             );
         """)
         data = ChatCollection()
@@ -722,6 +721,272 @@ class TestMentionResolution:
             "own_identity", utility.OwnIdentity({"85299990000"}, "You")
         )
         assert ios_handler._resolve_mentions("Hi @85299990000", data) == "Hi @My Saved Name"
+
+
+def _pb_varint(value: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def _pb_bytes(field_num: int, payload: bytes) -> bytes:
+    return _pb_varint((field_num << 3) | 2) + _pb_varint(len(payload)) + payload
+
+
+def _pb_varint_field(field_num: int, value: int) -> bytes:
+    return _pb_varint((field_num << 3) | 0) + _pb_varint(value)
+
+
+class TestZMetadataMentions:
+    """Tests for ZMETADATA protobuf parsing and metadata-first mention resolution."""
+
+    def test_parse_field_8_mention_and_ignores_field_68(self):
+        blob = _pb_bytes(8, b"256541654321874@lid") + _pb_bytes(68, bytes(range(32)))
+
+        parsed = ios_handler._parse_zmetadata(blob)
+
+        assert parsed.quoted_id is None
+        assert parsed.mentioned_jids == ("256541654321874@lid",)
+
+    def test_parse_multiple_duplicates_and_invalid_field_8_values(self):
+        blob = (
+            _pb_bytes(8, b"111@lid")
+            + _pb_bytes(8, b"222@s.whatsapp.net")
+            + _pb_bytes(8, b"111@lid")  # duplicate
+            + _pb_bytes(8, b"not-a-jid")
+            + _pb_bytes(8, b"abc@lid")  # non-numeric user part
+            + _pb_bytes(8, b"123@g.us")  # unsupported suffix
+            + _pb_bytes(8, b"\xff\xfe")  # invalid UTF-8
+            + _pb_varint_field(8, 12345)  # wrong wire type
+            + _pb_bytes(68, b"ignored")
+            + _pb_bytes(8, b"333@lid")
+        )
+
+        parsed = ios_handler._parse_zmetadata(blob)
+
+        assert parsed.mentioned_jids == ("111@lid", "222@s.whatsapp.net", "333@lid")
+
+    @pytest.mark.parametrize("bad_metadata", [
+        None,
+        b"",
+        b"\x2a\x1eAB",  # truncated field 5 claiming 30 bytes
+        b"\x42\x1e123@lid",  # truncated field 8 claiming 30 bytes
+        b"\x2a\x02\xff\xfe",  # invalid UTF-8 in field 5
+        b"\x42\x02\xff\xfe",  # invalid UTF-8 in field 8
+        _pb_varint_field(5, 42) + _pb_varint_field(8, 99),  # non-bytes wire types
+        b"\x2b\x01",  # unknown wire type
+    ])
+    def test_parse_invalid_or_truncated_metadata_returns_empty(self, bad_metadata):
+        parsed = ios_handler._parse_zmetadata(bad_metadata)
+
+        assert parsed.quoted_id is None
+        assert parsed.mentioned_jids == ()
+
+    def test_combined_quote_and_mention_in_both_orders(self):
+        field_5 = quoted_metadata("PARENT1234")
+        field_8 = _pb_bytes(8, b"256541654321874@lid")
+
+        for blob in (field_5 + field_8, field_8 + field_5):
+            parsed = ios_handler._parse_zmetadata(blob)
+            assert parsed.quoted_id == "PARENT1234"
+            assert parsed.mentioned_jids == ("256541654321874@lid",)
+
+    def test_metadata_selects_authoritative_suffix_over_lid_first_default(self):
+        data = ChatCollection()
+        data.add_chat("5551234@lid", ChatStore(Device.IOS, "LID Name"))
+        data.add_chat("5551234@s.whatsapp.net", ChatStore(Device.IOS, "Phone Name"))
+
+        # With metadata specifying @s.whatsapp.net, phone chat wins
+        assert (
+            ios_handler._resolve_mentions(
+                "Hi @5551234", data, mentioned_jids=("5551234@s.whatsapp.net",)
+            )
+            == "Hi @Phone Name"
+        )
+        # With metadata specifying @lid, LID chat wins
+        assert (
+            ios_handler._resolve_mentions(
+                "Hi @5551234", data, mentioned_jids=("5551234@lid",)
+            )
+            == "Hi @LID Name"
+        )
+        # Without metadata, existing LID-first behavior is unchanged
+        assert ios_handler._resolve_mentions("Hi @5551234", data) == "Hi @LID Name"
+
+    def test_unnamed_metadata_target_falls_back_to_phone_or_self(self):
+        data = ChatCollection()
+        data.add_chat("5551234@lid", ChatStore(Device.IOS, None))
+        data.add_chat("5551234@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+
+        # Unnamed metadata target with no self match -> falls back to _resolve_digits (phone)
+        assert (
+            ios_handler._resolve_mentions(
+                "Hi @5551234", data, mentioned_jids=("5551234@lid",)
+            )
+            == "Hi @Alice"
+        )
+
+        # Unnamed metadata target matching own_identity -> self fallback
+        own_identity = utility.OwnIdentity({"5551234"}, "Charlie")
+        assert (
+            ios_handler._resolve_mentions(
+                "Hi @5551234",
+                ChatCollection(),
+                own_identity=own_identity,
+                mentioned_jids=("5551234@lid",),
+            )
+            == "Hi @Charlie"
+        )
+
+        # Unnamed metadata target + named other suffix + OwnIdentity -> contact name wins
+        assert (
+            ios_handler._resolve_mentions(
+                "Hi @5551234",
+                data,
+                own_identity=own_identity,
+                mentioned_jids=("5551234@lid",),
+            )
+            == "Hi @Alice"
+        )
+
+    def test_device_qualified_mention_jids_are_normalized(self):
+        parsed_single = ios_handler._parse_zmetadata(_pb_bytes(8, b"5551234:2@lid"))
+        assert parsed_single.mentioned_jids == ("5551234@lid",)
+
+        parsed_dedup = ios_handler._parse_zmetadata(
+            _pb_bytes(8, b"5551234:0@lid") + _pb_bytes(8, b"5551234@lid")
+        )
+        assert parsed_dedup.mentioned_jids == ("5551234@lid",)
+
+        data = ChatCollection()
+        data.add_chat("5551234@lid", ChatStore(Device.IOS, "LID Name"))
+        data.add_chat("5551234@s.whatsapp.net", ChatStore(Device.IOS, "Phone Name"))
+        assert (
+            ios_handler._resolve_mentions(
+                "Hi @5551234", data, mentioned_jids=("5551234:2@s.whatsapp.net",)
+            )
+            == "Hi @Phone Name"
+        )
+
+    def test_self_mention_via_metadata_own_lid(self):
+        data = ChatCollection()
+        named = utility.OwnIdentity({"256541654321874"}, "Charlie")
+        unnamed = utility.OwnIdentity({"256541654321874"}, None)
+
+        assert (
+            ios_handler._resolve_mentions(
+                "Ping @256541654321874",
+                data,
+                own_identity=named,
+                mentioned_jids=("256541654321874@lid",),
+            )
+            == "Ping @Charlie"
+        )
+        assert (
+            ios_handler._resolve_mentions(
+                "Ping @256541654321874",
+                data,
+                own_identity=unnamed,
+                mentioned_jids=("256541654321874@lid",),
+            )
+            == "Ping @You"
+        )
+
+    def test_body_and_quoted_reply_use_own_and_parent_metadata(self, tmp_path):
+        # Parent message mentions 5551234@s.whatsapp.net ("Phone Name")
+        parent_meta = _pb_bytes(8, b"5551234@s.whatsapp.net")
+        # Reply mentions 5551234@lid ("LID Name") and quotes PARENT1, with field 8 BEFORE field 5
+        reply_meta = _pb_bytes(8, b"5551234@lid") + quoted_metadata("PARENT1")
+
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE ZWACHATSESSION (
+                Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, ZPARTNERNAME TEXT, ZGROUPINFO INTEGER
+            );
+            CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT);
+            CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT, ZPUSHNAME TEXT);
+            CREATE TABLE ZWAMEDIAITEM (ZMESSAGE INTEGER, ZTITLE TEXT, ZMETADATA BLOB);
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCHATSESSION INTEGER,
+                ZISFROMME INTEGER,
+                ZMESSAGEDATE REAL,
+                ZTEXT TEXT,
+                ZMESSAGETYPE INTEGER,
+                ZGROUPEVENTTYPE INTEGER,
+                ZGROUPMEMBER INTEGER,
+                ZSTANZAID TEXT,
+                ZSENTDATE REAL,
+                ZPUSHNAME TEXT,
+                ZTOJID TEXT
+            );
+            INSERT INTO ZWACHATSESSION VALUES (1, 'group@g.us', 'Group', 1);
+        """)
+        db.execute(
+            "INSERT INTO ZWAMESSAGE VALUES "
+            "(1, 1, 0, 100, 'Parent @5551234', 0, 0, NULL, 'PARENT1', NULL, NULL, NULL)"
+        )
+        db.execute(
+            "INSERT INTO ZWAMEDIAITEM VALUES (1, NULL, ?)",
+            (parent_meta,),
+        )
+        db.execute(
+            "INSERT INTO ZWAMESSAGE VALUES "
+            "(2, 1, 1, 101, 'Reply @5551234', 0, 0, NULL, 'REPLY1', NULL, NULL, NULL)"
+        )
+        db.execute(
+            "INSERT INTO ZWAMEDIAITEM VALUES (2, NULL, ?)",
+            (reply_meta,),
+        )
+        # Fallback message without metadata (LID-first default)
+        db.execute(
+            "INSERT INTO ZWAMESSAGE VALUES "
+            "(3, 1, 1, 102, 'Plain @5551234', 0, 0, NULL, 'PLAIN1', NULL, NULL, NULL)"
+        )
+
+        data = ChatCollection()
+        data.add_chat("5551234@lid", ChatStore(Device.IOS, "LID Name"))
+        data.add_chat("5551234@s.whatsapp.net", ChatStore(Device.IOS, "Phone Name"))
+
+        ios_handler.messages(db, data, str(tmp_path), Timing(0), None, (None, None), False)
+
+        group = data.get_chat("group@g.us")
+        assert group.get_message(1).data == "Parent @Phone Name"
+        reply = group.get_message(2)
+        assert reply.reply == "PARENT1"
+        assert reply.quoted_data == "Parent @Phone Name"
+        assert reply.data == "Reply @LID Name"
+        assert group.get_message(3).data == "Plain @LID Name"
+
+    def test_malformed_metadata_does_not_break_text_or_quote_processing(self):
+        data = ChatCollection()
+        data.add_chat("5551234@lid", ChatStore(Device.IOS, "LID Name"))
+        message = make_message()
+        content = make_content(b"\x2a\x1eAB")  # truncated quote metadata
+        content["ZTEXT"] = "Still works @5551234"
+
+        process_message_data(message, content, False, data, {"AB": ("AB", "Parent @5551234")})
+
+        assert message.reply is None
+        assert message.quoted_data is None
+        assert message.data == "Still works @LID Name"
+
+    def test_message_map_two_tuple_and_string_compatibility(self):
+        data = ChatCollection()
+        data.add_chat("5551234@lid", ChatStore(Device.IOS, "LID Name"))
+        for entry in (("PARENT1", "Old @5551234"), "Old @5551234"):
+            message = make_message()
+            content = make_content(quoted_metadata("PARENT1"))
+            process_message_data(message, content, False, data, {"PARENT1": entry})
+            assert message.reply == "PARENT1"
+            assert message.quoted_data == "Old @LID Name"
 
 
 if __name__ == '__main__':

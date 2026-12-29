@@ -58,6 +58,8 @@ def decode_protobuf_fields(data):
                 fields.append((field_num, 'varint', val))
             elif wire_type == 2:  # length-delimited
                 length, pos = _decode_varint(data, pos)
+                if pos + length > len(data):
+                    break
                 val = data[pos:pos + length]
                 pos += length
                 fields.append((field_num, 'bytes', val))

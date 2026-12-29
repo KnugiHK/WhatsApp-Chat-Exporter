@@ -199,20 +199,32 @@ def test_android_media_base_is_not_overwritten_when_already_set(tmp_path: Path):
     assert chat.media_base == "custom_base/"
 
 
-def _ios_media_db(media_items: list[tuple[str, str | None]]) -> sqlite3.Connection:
-    """An iOS message database holding one media item per (message key, local path)."""
+def _ios_media_db(media_items: list[tuple]) -> sqlite3.Connection:
+    """An iOS message database holding one media item per tuple.
+
+    Each item is (message key, local path) or optionally
+    (message key, local path, title, metadata).
+    """
     db = sqlite3.connect(":memory:")
     db.row_factory = sqlite3.Row
     db.executescript("""
         CREATE TABLE ZWACHATSESSION (Z_PK, ZCONTACTJID);
         CREATE TABLE ZWAGROUPMEMBER (Z_PK, ZMEMBERJID);
         CREATE TABLE ZWAMESSAGE (Z_PK, ZCHATSESSION, ZGROUPMEMBER, ZMESSAGEDATE);
-        CREATE TABLE ZWAMEDIAITEM (ZMESSAGE, ZMEDIALOCALPATH, ZMEDIAURL, ZVCARDSTRING, ZMEDIAKEY, ZTITLE);
+        CREATE TABLE ZWAMEDIAITEM (
+            ZMESSAGE, ZMEDIALOCALPATH, ZMEDIAURL, ZVCARDSTRING, ZMEDIAKEY, ZTITLE, ZMETADATA
+        );
         INSERT INTO ZWACHATSESSION VALUES (1, '123@s.whatsapp.net');
     """)
-    for key, local_path in media_items:
+    for item in media_items:
+        key, local_path = item[0], item[1]
+        title = item[2] if len(item) > 2 else None
+        metadata = item[3] if len(item) > 3 else None
         db.execute("INSERT INTO ZWAMESSAGE VALUES (?, 1, NULL, 0)", (key,))
-        db.execute("INSERT INTO ZWAMEDIAITEM VALUES (?, ?, NULL, NULL, NULL, NULL)", (key, local_path))
+        db.execute(
+            "INSERT INTO ZWAMEDIAITEM VALUES (?, ?, NULL, NULL, NULL, ?, ?)",
+            (key, local_path, title, metadata),
+        )
     return db
 
 
@@ -349,6 +361,7 @@ def test_ios_process_media_item_resolves_caption_mentions(tmp_path: Path):
             "ZMEDIALOCALPATH": "85212345678.jpg",
             "ZVCARDSTRING": "image/jpeg",
             "ZTITLE": "Photo with @12345678213456456 and @85212345678",
+            "ZMETADATA": None,
         },
         data,
         str(media_folder),
@@ -358,6 +371,85 @@ def test_ios_process_media_item_resolves_caption_mentions(tmp_path: Path):
 
     assert msg.caption == "Photo with @Bob and @Alice"
     assert msg.data == "Message/85212345678.jpg"
+
+
+def test_ios_process_media_item_caption_prefers_zmetadata_over_regex_fallback(tmp_path: Path):
+    media_folder = tmp_path / "WhatsAppMedia"
+    media_file = media_folder / "Message" / "photo.jpg"
+    media_file.parent.mkdir(parents=True)
+    media_file.write_bytes(b"image")
+
+    data = ChatCollection()
+    chat = ChatStore(Device.IOS, "Group")
+    msg_meta = Message(from_me=False, timestamp=1700000000, time="12:00", key_id="k1", message_type=1)
+    msg_fallback = Message(from_me=False, timestamp=1700000001, time="12:00", key_id="k2", message_type=1)
+    chat.add_message("message-1", msg_meta)
+    chat.add_message("message-2", msg_fallback)
+    data.add_chat("group@g.us", chat)
+    data.add_chat("5551234@lid", ChatStore(Device.IOS, "LID Name"))
+    data.add_chat("5551234@s.whatsapp.net", ChatStore(Device.IOS, "Phone Name"))
+
+    # field 8 -> "5551234@s.whatsapp.net"
+    jid = b"5551234@s.whatsapp.net"
+    metadata = bytes([0x42, len(jid)]) + jid
+
+    ios_handler.process_media_item(
+        {
+            "ZCONTACTJID": "group@g.us",
+            "ZMESSAGE": "message-1",
+            "ZMEDIALOCALPATH": "photo.jpg",
+            "ZVCARDSTRING": "image/jpeg",
+            "ZTITLE": "With @5551234",
+            "ZMETADATA": metadata,
+        },
+        data,
+        str(media_folder),
+        MimeTypes(),
+        False,
+    )
+    ios_handler.process_media_item(
+        {
+            "ZCONTACTJID": "group@g.us",
+            "ZMESSAGE": "message-2",
+            "ZMEDIALOCALPATH": "photo.jpg",
+            "ZVCARDSTRING": "image/jpeg",
+            "ZTITLE": "Fallback @5551234",
+            "ZMETADATA": None,
+        },
+        data,
+        str(media_folder),
+        MimeTypes(),
+        False,
+    )
+
+    assert msg_meta.caption == "With @Phone Name"
+    assert msg_fallback.caption == "Fallback @LID Name"
+
+
+def test_ios_media_resolves_caption_mentions_from_mediaitem_zmetadata(tmp_path: Path):
+    media_folder = tmp_path / "WhatsAppMedia"
+    media_file = media_folder / "Message" / "photo.jpg"
+    media_file.parent.mkdir(parents=True)
+    media_file.write_bytes(b"image")
+
+    data = ChatCollection()
+    chat = ChatStore(Device.IOS, "Group")
+    msg = Message(from_me=False, timestamp=1700000000, time="12:00", key_id="k1", message_type=1)
+    chat.add_message("message-1", msg)
+    data.add_chat("123@s.whatsapp.net", chat)
+    data.add_chat("5551234@lid", ChatStore(Device.IOS, "LID Name"))
+    data.add_chat("5551234@s.whatsapp.net", ChatStore(Device.IOS, "Phone Name"))
+
+    jid = b"5551234@s.whatsapp.net"
+    metadata = bytes([0x42, len(jid)]) + jid
+
+    _run_ios_media(
+        data,
+        media_folder,
+        [("message-1", "photo.jpg", "With @5551234", metadata)],
+    )
+
+    assert msg.caption == "With @Phone Name"
 
 
 def test_media_base_formats_windows_posix_and_relative_paths():

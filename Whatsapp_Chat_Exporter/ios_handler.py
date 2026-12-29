@@ -12,6 +12,7 @@ from pathlib import Path
 from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from functools import partial
+from dataclasses import dataclass
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, OwnIdentity, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
@@ -21,6 +22,22 @@ from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
 _MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)")
+_ALLOWED_SUFFIXES = frozenset({"lid", "s.whatsapp.net"})
+
+
+def _normalize_mention_jid(jid: str) -> str | None:
+    """Return `<digits>@<suffix>`, dropping any `:device` part."""
+    user_part, sep, domain = jid.strip().partition("@")
+    if not sep or domain not in _ALLOWED_SUFFIXES:
+        return None
+
+    user, colon, device = user_part.partition(":")
+    if not (user.isascii() and user.isdigit()):
+        return None
+    if colon and not (device.isascii() and device.isdigit()):
+        return None
+
+    return f"{user}@{domain}"
 
 
 def _parse_zmetadata(
@@ -57,6 +74,15 @@ def _parse_zmetadata(
                 continue
             if decoded:
                 quoted_id = decoded
+        elif field_num == 8:
+            try:
+                decoded = value.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            canonical = _normalize_mention_jid(decoded)
+            if canonical and canonical not in seen_jids:
+                seen_jids.add(canonical)
+                mentioned_jids.append(canonical)
 
     return ZMetadata(quoted_id=quoted_id, mentioned_jids=tuple(mentioned_jids))
 
@@ -73,18 +99,39 @@ def _resolve_digits(digits, data, own_identity: OwnIdentity):
 
 
 def _resolve_mentions(
-    text, data, own_identity: OwnIdentity | None = None
+    text,
+    data,
+    own_identity: OwnIdentity | None = None,
+    mentioned_jids: tuple[str, ...] | None = None,
 ):
-    """Replace @<LID> and @<phone-number> mentions with contact names."""
+    """Resolve @<digits> mentions via metadata JIDs, then legacy LID/phone lookups."""
     if own_identity is not None and not isinstance(own_identity, OwnIdentity):
         raise ValueError("own_identity must be an OwnIdentity or None")
 
     if data is None or not isinstance(text, str) or "@" not in text:
         return text
 
+    metadata_jids_by_user: dict[str, list[str]] = {}
+    if mentioned_jids:
+        for jid in mentioned_jids:
+            if not isinstance(jid, str):
+                continue
+            canonical = _normalize_mention_jid(jid)
+            if canonical is not None:
+                user = canonical.split("@", 1)[0]
+                metadata_jids_by_user.setdefault(user, []).append(canonical)
+
     identity = own_identity or OwnIdentity(set(), "You")
     resolver = partial(_resolve_digits, data=data, own_identity=identity)
-    return _MENTION_RE.sub(lambda m: resolver(m.group(1)), text)
+
+    def _resolve_mention(digits):
+        for jid in metadata_jids_by_user.get(digits, ()):
+            chat = data.get_chat(jid)
+            if chat is not None and chat.name:
+                return "@" + chat.name
+        return resolver(digits)
+
+    return _MENTION_RE.sub(lambda m: _resolve_mention(m.group(1)), text)
 
 
 def contacts(db, data):
@@ -288,7 +335,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
             ZMESSAGETYPE,
             ZGROUPEVENTTYPE,
             ZWAGROUPMEMBER.ZMEMBERJID,
-            ZMETADATA,
+            ZWAMEDIAITEM.ZMETADATA,
             ZSTANZAID,
             ZGROUPINFO,
             ZSENTDATE,
@@ -313,7 +360,8 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
         SELECT ZWAMESSAGE.ZSTANZAID,
                ZWAMESSAGE.ZTEXT,
                ZWAMEDIAITEM.ZTITLE,
-               ZWAMESSAGE.ZMESSAGETYPE
+               ZWAMESSAGE.ZMESSAGETYPE,
+               ZWAMEDIAITEM.ZMETADATA
         FROM ZWAMESSAGE
         LEFT JOIN ZWAMEDIAITEM
             ON ZWAMESSAGE.Z_PK = ZWAMEDIAITEM.ZMESSAGE
@@ -325,13 +373,14 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
     """
     cursor2.execute(reply_query)
 
-    # Maps lookup_key -> (canonical_stanza_id, quoted_text)
+    # Maps lookup_key -> (canonical_stanza_id, quoted_text, mentioned_jids)
     message_map = {}
 
-    for stanza_id, text, title, msg_type in cursor2.fetchall():
+    for stanza_id, text, title, msg_type, metadata in cursor2.fetchall():
         # If deleted (type 14) or empty text, set text to None so it falls back to "Message deleted"
         clean_text = text.strip() if (msg_type != 14 and text and text.strip()) else None
-        entry = (stanza_id, clean_text)
+        parent_mentions = _parse_zmetadata(metadata).mentioned_jids
+        entry = (stanza_id, clean_text, parent_mentions)
 
         # Map primary stanza_id
         message_map[stanza_id] = entry
@@ -525,6 +574,8 @@ def process_message_data(message, content, is_group_message, data, message_map, 
     if content["ZMESSAGETYPE"] == 6:
         return process_metadata_message(message, content, is_group_message, data)
 
+    parsed_metadata = _parse_zmetadata(content["ZMETADATA"])
+
     # Handle quoted replies
     if raw_key := parsed_metadata.quoted_id:
         lookup = message_map.get(raw_key)
@@ -540,12 +591,12 @@ def process_message_data(message, content, is_group_message, data, message_map, 
             case _:
                 quoted_text = lookup
 
-            message.reply = resolved_stanza
-            message.quoted_data = (
-                _resolve_mentions(quoted_text, data, own_identity)
-                if quoted_text
-                else "Message deleted"
-            )
+        message.reply = resolved_stanza
+        message.quoted_data = (
+            _resolve_mentions(quoted_text, data, own_identity, parent_mentions)
+            if quoted_text
+            else "Message deleted"
+        )
 
 
     # Skip poll vote update messages (type 66)
@@ -563,7 +614,9 @@ def process_message_data(message, content, is_group_message, data, message_map, 
 
     # Process message text
     process_message_text(message, content)
-    message.data = _resolve_mentions(message.data, data, own_identity)
+    message.data = _resolve_mentions(
+        message.data, data, own_identity, parsed_metadata.mentioned_jids
+    )
 
     return False  # Message is valid
 
@@ -683,7 +736,8 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
             ZMEDIAURL,
             ZVCARDSTRING,
             ZMEDIAKEY,
-            ZTITLE
+            ZTITLE,
+            ZWAMEDIAITEM.ZMETADATA
         FROM ZWAMEDIAITEM
             INNER JOIN ZWAMESSAGE
                 ON ZWAMEDIAITEM.ZMESSAGE = ZWAMESSAGE.Z_PK
@@ -733,7 +787,10 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
 
     # Add caption if available
     if content["ZTITLE"] is not None:
-        message.caption = _resolve_mentions(content["ZTITLE"], data, own_identity)
+        mentioned_jids = _parse_zmetadata(content["ZMETADATA"]).mentioned_jids
+        message.caption = _resolve_mentions(
+            content["ZTITLE"], data, own_identity, mentioned_jids
+        )
 
     if os.path.isfile(file_path):
         # Set MIME type
