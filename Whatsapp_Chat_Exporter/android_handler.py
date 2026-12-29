@@ -12,6 +12,7 @@ from markupsafe import Markup, escape
 from contextlib import closing
 from base64 import b64decode, b64encode
 from collections import defaultdict
+from functools import lru_cache
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_sql
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
@@ -28,7 +29,7 @@ from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
-_MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)")
+_MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)", re.ASCII)
 
 
 def contacts(db, data, enrich_from_vcards):
@@ -747,6 +748,14 @@ def _build_mention_alias_map(mentions, data, lid_map):
     return alias_to_label
 
 
+@lru_cache(maxsize=256)
+def _compile_mention_pattern(sorted_aliases: tuple[str, ...]) -> re.Pattern[str]:
+    alias_group = "|".join(re.escape(a) for a in sorted_aliases)
+    return re.compile(
+        rf"@((?:{alias_group})(?!\w)|\d+\b)(?![.-]\w)"
+    )
+
+
 def _resolve_mentions(text, data, lid_map, mentions=None):
     """Replace @<alias>, @<LID>, or @<phone-number> mentions using metadata 
        and contact-book names. Falling back to regex/phone matching.
@@ -766,22 +775,30 @@ def _resolve_mentions(text, data, lid_map, mentions=None):
     if not isinstance(text, str) or "@" not in text:
         return text
 
+    if not mentions:
+        return _MENTION_RE.sub(
+            lambda m: _resolve_digits(m.group(1), data, lid_map),
+            text,
+        )
+
     alias_to_label = _build_mention_alias_map(mentions, data, lid_map)
     if not alias_to_label:
-        return _MENTION_RE.sub(lambda m: _resolve_digits(m.group(1), data, lid_map), text)
+        return _MENTION_RE.sub(
+            lambda m: _resolve_digits(m.group(1), data, lid_map),
+            text,
+        )
 
-    alias_group = "|".join(
-        re.escape(a) for a in sorted(alias_to_label, key=len, reverse=True)
-    )
-    pattern = re.compile(rf"@((?P<alias>{alias_group})(?!\w)|(?P<digits>\d+)\b)(?![.-]\w)")
+    sorted_aliases = tuple(sorted(alias_to_label, key=len, reverse=True))
+    pattern = _compile_mention_pattern(sorted_aliases)
 
-    def replace(match):
-        alias = match.group("alias")
-        if alias is not None:
-            return "@" + alias_to_label[alias]
-        return _resolve_digits(match.group("digits"), data, lid_map)
+    def _replace(match: re.Match[str]) -> str:
+        token = match.group(1)
+        label = alias_to_label.get(token)
+        if label is not None:
+            return "@" + label
+        return _resolve_digits(token, data, lid_map)
 
-    return pattern.sub(replace, text)
+    return pattern.sub(_replace, text)
 
 
 def _get_reactions(db, data):
