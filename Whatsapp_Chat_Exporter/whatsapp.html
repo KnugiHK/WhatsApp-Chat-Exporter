@@ -311,10 +311,11 @@
                     <!--Date-->
                     {% set last = {'last': 946688461.001} %}
                     {% for msg in msgs -%}
-                        {% if determine_day(last.last, msg.timestamp) is not none  %}
+                        {% set day_label = determine_day(last.last, msg.timestamp) -%}
+                        {% if day_label is not none %}
                             <div class="flex justify-center date-separator">
                                 <div class="bg-[#e1f2fb] rounded-lg px-2 py-1 text-xs text-[#54656f]">
-                                    {{ determine_day(last.last, msg.timestamp) }}
+                                    {{ day_label }}
                                 </div>
                             </div>
                             {% if last.update({'last': msg.timestamp}) %}{% endif %}
@@ -423,7 +424,7 @@
                                                     <source src="{{ msg.data }}" />
                                                 </audio>
                                             {% elif "video/" in msg.mime %}
-                                                <video class="lazy" autobuffer {% if msg.message_type|int == 13 or msg.message_type|int == 11 %}autoplay muted loop playsinline{%else%}controls{% endif %}>
+                                                <video class="lazy" autobuffer {% if msg.message_type|int in (13, 11) %}autoplay muted loop playsinline{%else%}controls{% endif %}>
                                                     <source type="{{ msg.mime }}" data-src="{{ msg.data }}" />
                                                 </video>
                                             {% elif "/" in msg.mime %}
@@ -435,7 +436,7 @@
                                                     {% endif %}
                                                 </div>
                                             {% else %}
-                                                {% filter escape %}{{ msg.data }}{% endfilter %}
+                                                {{ msg.data }}
                                             {% endif %}
                                             {% if msg.caption is not none %}
                                                 <p class='mt-1 {% if "audio/" in msg.mime %}text-[#808080]{% endif %}'>
@@ -550,7 +551,7 @@
                                                     <source src="{{ msg.data }}" />
                                                 </audio>
                                             {% elif "video/" in msg.mime %}
-                                                <video class="lazy" autobuffer {% if msg.message_type|int == 13 or msg.message_type|int == 11 %}autoplay muted loop playsinline{%else%}controls{% endif %}>
+                                                <video class="lazy" autobuffer {% if msg.message_type|int in (13, 11) %}autoplay muted loop playsinline{%else%}controls{% endif %}>
                                                     <source type="{{ msg.mime }}" data-src="{{ msg.data }}" />
                                                 </video>
                                             {% elif "/" in msg.mime %}
@@ -562,7 +563,7 @@
                                                     {% endif %}
                                                 </div>
                                             {% else %}
-                                                {% filter escape %}{{ msg.data }}{% endfilter %}
+                                                {{ msg.data }}
                                             {% endif %}
                                             {% if msg.caption is not none %}
                                                 <p class='mt-1 {% if "audio/" in msg.mime %}text-[#808080]{% endif %}'>

@@ -6,6 +6,7 @@ from Whatsapp_Chat_Exporter.bplist import BPListReader
 import jinja2
 import json
 import os
+import time
 import unicodedata
 import shutil
 import base64
@@ -136,6 +137,18 @@ def readable_to_bytes(size_str: str) -> int:
     return int(float(size_str) * multiplier)
 
 
+_DEFAULT_DATETIME = datetime
+_DATE_CACHE_SIZE = 1024
+
+
+@lru_cache(maxsize=_DATE_CACHE_SIZE)
+def _date_from_timestamp_cached(timestamp: int | float, tzname: tuple[str, str]) -> date | None:
+    try:
+        return datetime.fromtimestamp(timestamp).date()
+    except (OSError, OverflowError, ValueError):
+        return None
+
+
 def _date_from_timestamp(timestamp: int | float) -> date | None:
     """System-local date for a timestamp, or None when the platform cannot render it.
 
@@ -143,6 +156,8 @@ def _date_from_timestamp(timestamp: int | float) -> date | None:
     media_timestamp epoch fallback on top of one shared safe_fromtimestamp
     primitive instead of separate per-module guards.
     """
+    if datetime is _DEFAULT_DATETIME:
+        return _date_from_timestamp_cached(timestamp, time.tzname)
     try:
         return datetime.fromtimestamp(timestamp).date()
     except (OSError, OverflowError, ValueError):
@@ -164,6 +179,8 @@ def determine_day(last: int, current: int) -> date | None:
     Notes:
         TODO: The current behavior fix the crash but may not be canonical to WhatsApp.
     """
+    if last == current:
+        return None
     _last = _date_from_timestamp(last)
     _current = _date_from_timestamp(current)
     if _last is None or _current is None or _last == _current:
