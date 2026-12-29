@@ -1403,7 +1403,7 @@ def _process_vcard_row(row, path, data, media_folder):
             Markup("This media include the following vCard file(s):<br>")
             + link
         )
-    message.mime = "text/x-vcard"
+        message.mime = "text/x-vcard"
     message.meta = True
 
 

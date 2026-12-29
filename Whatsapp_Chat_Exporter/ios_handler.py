@@ -913,7 +913,7 @@ def process_vcard_item(content, path, data, media_folder):
                 Markup("This media include the following vCard file(s):<br>")
                 + link
             )
-    message.mime = "text/x-vcard"
+            message.mime = "text/x-vcard"
     message.media = True
     message.meta = True
 
