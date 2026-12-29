@@ -368,6 +368,7 @@ def test_ios_process_media_item_resolves_caption_mentions(tmp_path: Path):
         str(media_folder),
         MimeTypes(),
         False,
+        set(),
     )
 
     assert msg.caption == "Photo with @Bob and @Alice"
@@ -407,6 +408,7 @@ def test_ios_process_media_item_caption_prefers_zmetadata_over_regex_fallback(tm
         str(media_folder),
         MimeTypes(),
         False,
+        set(),
     )
     ios_handler.process_media_item(
         {
@@ -421,6 +423,7 @@ def test_ios_process_media_item_caption_prefers_zmetadata_over_regex_fallback(tm
         str(media_folder),
         MimeTypes(),
         False,
+        set(),
     )
 
     assert msg_meta.caption == "With @Phone Name"

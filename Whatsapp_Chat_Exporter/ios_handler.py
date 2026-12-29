@@ -704,10 +704,11 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     mime = MimeTypes()
     missing = 0
     own_identity = data.get_system("own_identity")
+    created_dirs = set()
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := c.fetchone()) is not None:
             if not process_media_item(
-                content, data, media_folder, mime, separate_media, fix_dot_files,
+                content, data, media_folder, mime, separate_media, created_dirs, fix_dot_files,
                 embed_exif, rename_media, timezone_offset, own_identity=own_identity):
                 missing += 1
             pbar.update(1)
@@ -717,8 +718,9 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     log_missing_media(missing, total_row_number, media_folder)
 
 
-def process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files=False,
-                       embed_exif=False, rename_media=False, timezone_offset=0, *, own_identity=None):
+def process_media_item(
+        content, data, media_folder, mime, separate_media, created_dirs, fix_dot_files=False,
+        embed_exif=False, rename_media=False, timezone_offset=0, *, own_identity=None):
     """Process a single media item. Returns whether its file exists."""
     file_path = f"{media_folder}/Message/{content['ZMEDIALOCALPATH']}"
     current_chat = data.get_chat(content["ZCONTACTJID"])
@@ -756,7 +758,9 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
             current_filename = os.path.basename(file_path)
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
-            Path(new_folder).mkdir(parents=True, exist_ok=True)
+            if new_folder not in created_dirs:
+                Path(new_folder).mkdir(parents=True, exist_ok=True)
+                created_dirs.add(new_folder)
             new_path = os.path.join(new_folder, current_filename)
             # Use timestamp processing if enabled
             if embed_exif or rename_media:
