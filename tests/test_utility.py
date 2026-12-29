@@ -8,6 +8,7 @@ import string
 import subprocess
 import sys
 import time
+import jinja2
 from markupsafe import Markup
 from unittest.mock import patch, mock_open, MagicMock
 from Whatsapp_Chat_Exporter import utility
@@ -154,6 +155,95 @@ class TestSanitizeExcept:
         # 8. <br> tag should still work fine within this config
         html = "Line 1<br>Line 2"
         assert sanitize_except(html, **kwargs) == Markup("Line 1<br>Line 2")
+
+class TestCachedUrlize:
+    def _render_both(self, value, expr="value | urlize(none, true, '_blank')", autoescape=True):
+        default_env = jinja2.Environment(autoescape=autoescape)
+        cached_env = jinja2.Environment(autoescape=autoescape)
+        cached_env.filters["urlize"] = utility.cached_urlize
+        expected = default_env.from_string("{{ " + expr + " }}").render(value=value)
+        actual = cached_env.from_string("{{ " + expr + " }}").render(value=value)
+        return actual, expected
+
+    @pytest.mark.parametrize("text", [
+        "",
+        "plain text without any links",
+        "no dots or at signs here!",
+        "Check https://example.com/path?a=1&b=2 today",
+        "Visit http://example.org and www.example.net.",
+        "Local service http://localhost:8080/health",
+        "IPv4 http://127.0.0.1:5000/test",
+        "IPv6 http://[::1]:8000/",
+        "Email me at user@example.com please",
+        "Click mailto:user@example.com",
+        "Not an email @foo@bar or a:b@c.com",
+        "Plain domain example.com works",
+        "Paren (https://example.com/a(b)) done",
+        "<script>alert('xss')</script>",
+        "Visit https://example.com <script>alert(1)</script>",
+        "5 < 10 & 10 > 5",
+    ])
+    def test_parity_with_jinja_urlize_plain_str(self, text):
+        actual, expected = self._render_both(text)
+        assert actual == expected
+
+    @pytest.mark.parametrize("text", [
+        Markup("Line 1<br>Line 2"),
+        Markup("Visit https://example.com<br>Line 2"),
+        Markup("<b>bold</b> user@example.com"),
+        Markup("5 &lt; 10"),
+        Markup(""),
+    ])
+    def test_parity_with_jinja_urlize_markup(self, text):
+        actual, expected = self._render_both(text)
+        assert actual == expected
+
+    def test_markup_and_str_cache_keys_do_not_collide(self):
+        utility._urlize_cached.cache_clear()
+        payload = "<b>https://example.com</b>"
+        actual_markup, expected_markup = self._render_both(Markup(payload))
+        actual_str, expected_str = self._render_both(payload)
+        assert actual_markup == expected_markup
+        assert actual_str == expected_str
+        assert "<b>" in actual_markup
+        assert "&lt;b&gt;" in actual_str
+
+    def test_autoescape_false_and_extra_schemes(self):
+        actual, expected = self._render_both(
+            "Check ftp://example.com/file and <tag>",
+            expr="value | urlize(none, true, '_blank', extra_schemes=['ftp://'])",
+            autoescape=True,
+        )
+        assert actual == expected
+
+        actual_no_esc, expected_no_esc = self._render_both(
+            "Plain text",
+            autoescape=False,
+        )
+        assert actual_no_esc == expected_no_esc
+
+        actual_markup_no_esc, expected_markup_no_esc = self._render_both(
+            Markup("Line 1<br>Line 2"),
+            autoescape=False,
+        )
+        assert actual_markup_no_esc == expected_markup_no_esc
+
+    def test_trim_url_limit_and_oversized_string_not_cached(self):
+        utility._urlize_cached.cache_clear()
+        short_url = "https://example.com/some/very/long/path"
+        actual, expected = self._render_both(
+            short_url,
+            expr="value | urlize(20, true, '_blank')",
+        )
+        assert actual == expected
+        assert utility._urlize_cached.cache_info().currsize == 1
+
+        long_text = "https://example.com/" + ("a" * (utility._URLIZE_CACHE_MAX_LEN + 50))
+        actual_long, expected_long = self._render_both(long_text)
+        assert actual_long == expected_long
+        # Oversized strings bypass the cache to keep memory bounded
+        assert utility._urlize_cached.cache_info().currsize == 1
+
 
 class TestDetermineDay:
     def test_same_day(self):

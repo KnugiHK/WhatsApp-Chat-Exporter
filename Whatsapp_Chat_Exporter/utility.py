@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import ntpath
 import posixpath
+from functools import lru_cache
 from markupsafe import Markup, escape
 from datetime import datetime, date
 from enum import IntEnum
@@ -1290,6 +1291,104 @@ def get_message_mentions_selection(jid_map_exists: bool) -> OptionalSQL:
     return OptionalSQL(selection=selection, join=join)
 
 
+_URLIZE_CACHE_SIZE = 1024
+_URLIZE_CACHE_MAX_LEN = 256
+
+
+@lru_cache(maxsize=_URLIZE_CACHE_SIZE)
+def _urlize_cached(
+    value: str,
+    is_markup: bool,
+    trim_url_limit: int | None,
+    rel: str | None,
+    target: str | None,
+) -> str:
+    text = Markup(value) if is_markup else value
+    return jinja2.utils.urlize(
+        text,
+        trim_url_limit=trim_url_limit,
+        rel=rel,
+        target=target,
+    )
+
+
+@jinja2.pass_eval_context
+def cached_urlize(
+    eval_ctx: jinja2.nodes.EvalContext,
+    value: Any,
+    trim_url_limit: int | None = None,
+    nofollow: bool = False,
+    target: str | None = None,
+    rel: str | None = None,
+    extra_schemes: Any = None,
+) -> str | Markup:
+    """Drop-in replacement for Jinja2's urlize filter with candidate gating and bounded caching."""
+    value_type = type(value)
+    if value_type is not str and value_type is not Markup:
+        return jinja2.filters.do_urlize(
+            eval_ctx,
+            value,
+            trim_url_limit=trim_url_limit,
+            nofollow=nofollow,
+            target=target,
+            rel=rel,
+            extra_schemes=extra_schemes,
+        )
+
+    policies = eval_ctx.environment.policies
+    if extra_schemes is None:
+        extra_schemes = policies["urlize.extra_schemes"] or ()
+    else:
+        extra_schemes = tuple(extra_schemes)
+
+    if extra_schemes:
+        return jinja2.filters.do_urlize(
+            eval_ctx,
+            value,
+            trim_url_limit=trim_url_limit,
+            nofollow=nofollow,
+            target=target,
+            rel=rel,
+            extra_schemes=extra_schemes,
+        )
+
+    is_markup = value_type is Markup
+    # Fast-path: Jinja2's default urlize rules can only linkify strings
+    # containing '.', '@' (email/mailto), or '://' (scheme without dot, e.g. http://localhost).
+    if "." not in value and "@" not in value and "://" not in value:
+        if is_markup:
+            return value if eval_ctx.autoescape else str(value)
+        escaped = escape(value)
+        return escaped if eval_ctx.autoescape else str(escaped)
+
+    rel_parts = set((rel or "").split())
+    if nofollow:
+        rel_parts.add("nofollow")
+    rel_parts.update((policies["urlize.rel"] or "").split())
+    resolved_rel = " ".join(sorted(rel_parts)) or None
+
+    if target is None:
+        target = policies["urlize.target"]
+
+    if len(value) <= _URLIZE_CACHE_MAX_LEN:
+        rv = _urlize_cached(
+            str(value),
+            is_markup,
+            trim_url_limit,
+            resolved_rel,
+            target,
+        )
+    else:
+        rv = jinja2.utils.urlize(
+            value,
+            trim_url_limit=trim_url_limit,
+            rel=resolved_rel,
+            target=target,
+        )
+
+    return Markup(rv) if eval_ctx.autoescape else rv
+
+
 def setup_template(template: str | None, no_avatar: bool, experimental: bool = False) -> jinja2.Template:
     """
     Sets up the Jinja2 template environment and loads the template.
@@ -1316,6 +1415,7 @@ def setup_template(template: str | None, no_avatar: bool, experimental: bool = F
     )
     template_env.filters['sanitize_except'] = sanitize_except
     template_env.filters['bytes_to_readable'] = bytes_to_readable
+    template_env.filters['urlize'] = cached_urlize
     return template_env.get_template(template_file)
 
 
