@@ -996,13 +996,11 @@ def process_exported_chat(args, data: ChatCollection) -> None:
 
 class ClearLineFilter(logging.Filter):
     def filter(self, record):
-        is_clear = getattr(record, 'clear', False)
-        if is_clear:
-            record.line_end = "\r"
-            record.prefix = "\x1b[K"
-        else:
-            record.line_end = "\n"
-            record.prefix = ""
+        is_clear = getattr(record, "clear", False)
+        # Always clear from cursor to end of line on console
+        # in case the previous line ended with \r
+        record.prefix = "\x1b[K"
+        record.line_end = "\r" if is_clear else "\n"
         return True
 
 
@@ -1010,6 +1008,9 @@ def setup_logging(level):
     log_handler_stdout = logging.StreamHandler()
     log_handler_stdout.terminator = ""
     log_handler_stdout.addFilter(ClearLineFilter())
+    log_handler_stdout.setFormatter(
+        logging.Formatter("%(prefix)s[%(levelname)s] %(message)s%(line_end)s")
+    )
     log_handler_stdout.set_name("console")
 
     handlers = [log_handler_stdout]
@@ -1018,15 +1019,14 @@ def setup_logging(level):
         timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         log_handler_file = logging.FileHandler(
             f"wtsexporter-debug-{timestamp}.log", mode="w", encoding="utf-8")
-        log_handler_file.terminator = ""
-        log_handler_file.addFilter(ClearLineFilter())
+        # Keep standard newlines and clean formatting in the debug file
+        log_handler_file.setFormatter(
+            logging.Formatter("[%(levelname)s] %(message)s")
+        )
         handlers.append(log_handler_file)
 
-    logging.basicConfig(
-        level=level,
-        format="[%(levelname)s] %(message)s%(line_end)s",
-        handlers=handlers
-    )
+    logging.basicConfig(level=level, handlers=handlers)
+
 
 
 def main():
