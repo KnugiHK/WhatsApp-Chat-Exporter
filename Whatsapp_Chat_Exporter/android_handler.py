@@ -1392,7 +1392,11 @@ def _process_vcard_row(row, path, data, media_folder):
         return
     link = Markup(f'<a href="{escape(_to_html_media_path(file_path, media_folder))}">{escape(media_name)}</a>')
     if message.mime == "text/x-vcard" and message.data:
-        # A message can carry several vCards; list them all
+        # A message can carry several vCards; list them all.
+        # Note: Repeatedly concatenating immutable Markup strings is technically O(N^2),
+        # which has been investigated and intentionally kept as-is. WhatsApp caps bulk
+        # contact sharing per message, so N is tiny in practice and disk I/O dominates.
+        # Avoid adding buffering complexity unless a user opens an issue with a real bottleneck.
         message.data = message.data + Markup("<br>") + link
     else:
         message.data = (
