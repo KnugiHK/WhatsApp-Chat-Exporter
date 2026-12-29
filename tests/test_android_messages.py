@@ -236,9 +236,19 @@ def test_unknown_numbers_are_left_untouched(data):
 
 
 def test_false_positive_email_and_embedded_at_not_resolved(data):
-    """Ensure emails or embedded @<digits> do not leak contact names/phone numbers."""
-    text = "Email support@11111111111111.com or user@22222222222222org and check @11111111111111abc"
+    """Ensure emails or trailing-alphanumeric @<digits> do not leak contact names/phone numbers."""
+    text = (
+        "Email support@11111111111111.com or user@11111111111111-sub.com "
+        "or user@22222222222222org and check @11111111111111abc"
+    )
     assert _resolve_mentions(text, data, data.get_system("lid_map")) == text
+
+
+def test_mention_with_preceding_characters(data):
+    lid_map = data.get_system("lid_map")
+    assert _resolve_mentions("test@11111111111111", data, lid_map) == "test@Alice"
+    assert _resolve_mentions("test@11111111111111.", data, lid_map) == "test@Alice."
+    assert _resolve_mentions("test@11111111111111. hi", data, lid_map) == "test@Alice. hi"
 
 
 def test_no_lid_map_or_no_text():

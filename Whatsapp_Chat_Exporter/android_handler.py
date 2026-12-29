@@ -28,7 +28,7 @@ from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
-_MENTION_RE = re.compile(r"(?<!\w)@(\d+)\b")
+_MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)")
 
 
 def contacts(db, data, enrich_from_vcards):
@@ -773,7 +773,7 @@ def _resolve_mentions(text, data, lid_map, mentions=None):
     alias_group = "|".join(
         re.escape(a) for a in sorted(alias_to_label, key=len, reverse=True)
     )
-    pattern = re.compile(rf"(?<!\w)@((?P<alias>{alias_group})(?!\w)|(?P<digits>\d+)\b)")
+    pattern = re.compile(rf"@((?P<alias>{alias_group})(?!\w)|(?P<digits>\d+)\b)(?![.-]\w)")
 
     def replace(match):
         alias = match.group("alias")
