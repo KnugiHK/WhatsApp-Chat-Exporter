@@ -1,6 +1,8 @@
 from __future__ import annotations
 import logging
 import sqlite3
+from dataclasses import dataclass
+from Whatsapp_Chat_Exporter.bplist import BPListReader
 import jinja2
 import json
 import os
@@ -1302,6 +1304,72 @@ def setup_template(template: str | None, no_avatar: bool, experimental: bool = F
 
 # iOS Specific
 APPLE_TIME = 978307200
+WHATSAPP_PREFS_FILES = (
+    "group.net.whatsapp.WhatsApp.shared.plist",
+    "group.net.whatsapp.WhatsAppSMB.shared.plist",
+)
+
+
+@dataclass
+class OwnIdentity:
+    own_users: set[str]
+    own_name: str
+
+    def __post_init__(self) -> None:
+        self.own_users = set(self.own_users or ())
+        self.own_name = self.own_name or "You"
+
+
+def _jid_user(jid):
+    return jid.split("@", 1)[0].split(":", 1)[0]
+
+
+def read_plist_dict(path: Path) -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        with path.open("rb") as f:
+            prefs = BPListReader(f.read()).parse()
+    except Exception:
+        return None
+    return prefs if isinstance(prefs, dict) else None
+
+
+def _infer_own_users_from_db(db) -> set[str]:
+    c = db.cursor()
+    c.execute(
+        "SELECT DISTINCT ZTOJID FROM ZWAMESSAGE "
+        "WHERE ZISFROMME = 0 AND ZTOJID IS NOT NULL"
+    )
+    return {
+        _jid_user(jid)
+        for (jid,) in c.fetchall()
+        if isinstance(jid, str) and jid.endswith(("@s.whatsapp.net", "@lid"))
+    }
+
+
+def _extract_identity(prefs: dict) -> OwnIdentity:
+    def _as_str(value: object) -> str | None:
+        if isinstance(value, bytes):
+            return value.decode("utf-8", errors="ignore")
+        return value if isinstance(value, str) else None
+
+    own_users = {
+        _jid_user(value)
+        for key in ("OwnJabberID", "lid")
+        if (value := _as_str(prefs.get(key)))
+    }
+    name = _as_str(prefs.get("FullUserName")) or "You"
+    return OwnIdentity(own_users, name)
+
+
+def _load_own_identity(media_folder: str | Path) -> OwnIdentity:
+    prefs_dir = Path(media_folder) / "Library" / "Preferences"
+    for filename in WHATSAPP_PREFS_FILES:
+        prefs = read_plist_dict(prefs_dir / filename)
+        if prefs is not None:
+            return _extract_identity(prefs)
+    return OwnIdentity(set(), "You")
 
 
 def safe_name(text: str | bytes) -> str:

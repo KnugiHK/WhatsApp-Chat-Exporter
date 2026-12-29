@@ -2,8 +2,9 @@ import base64
 import sqlite3
 import pytest
 import unittest
+from typing import cast
 from Whatsapp_Chat_Exporter.utility import Device, normalize_phone_label
-from Whatsapp_Chat_Exporter import ios_handler
+from Whatsapp_Chat_Exporter import ios_handler, utility
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore
 from Whatsapp_Chat_Exporter.data_model import Message, Timing
 from Whatsapp_Chat_Exporter.ios_handler import process_message_data
@@ -522,6 +523,205 @@ class TestSenderAssignment(unittest.TestCase):
 
         call = chat.get_message("call-1")
         self.assertEqual(call.sender, self.BARE_LABEL)
+
+
+class TestMentionResolution:
+    """Tests for inline iOS @<LID> and @<phone-number> mention resolution (#186)."""
+
+    def test_lid_alias_from_contacts(self):
+        db = make_contacts_db([
+            ("85212345678", "12345678213456456@lid", "Alice", None),
+        ])
+        data = ChatCollection()
+        ios_handler.contacts(db, data)
+        assert ios_handler._resolve_mentions("Hi @12345678213456456 hi", data) == "Hi @Alice hi"
+
+    def test_direct_lid_chat(self):
+        data = ChatCollection()
+        data.add_chat("12345678213456456@lid", ChatStore(Device.IOS, "Bob"))
+        assert ios_handler._resolve_mentions("Hi @12345678213456456 hi", data) == "Hi @Bob hi"
+
+    def test_phone_number_contact(self):
+        data = ChatCollection()
+        data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+        assert ios_handler._resolve_mentions("Hi @85212345678 hi", data) == "Hi @Alice hi"
+
+    def test_unnamed_lid_falls_back_to_phone_contact(self):
+        data = ChatCollection()
+        data.add_chat("85212345678@lid", ChatStore(Device.IOS, None))
+        data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+        assert ios_handler._resolve_mentions("Hi @85212345678", data) == "Hi @Alice"
+
+    def test_mixed_lid_and_phone_mentions(self):
+        data = ChatCollection()
+        data.add_chat("12345678213456456@lid", ChatStore(Device.IOS, "Bob"))
+        data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+        assert (
+            ios_handler._resolve_mentions("@12345678213456456 and @85212345678", data)
+            == "@Bob and @Alice"
+        )
+
+    def test_unknown_and_unnamed_contacts_stay_unchanged(self):
+        data = ChatCollection()
+        data.add_chat("11111111111@lid", ChatStore(Device.IOS, None))
+        data.add_chat("22222222222@s.whatsapp.net", ChatStore(Device.IOS, None))
+        text = "@99999999999 @11111111111 @22222222222"
+        assert ios_handler._resolve_mentions(text, data) == text
+
+    def test_mention_with_preceding_characters(self):
+        data = ChatCollection()
+        data.add_chat("12345678944546@lid", ChatStore(Device.IOS, "Bob"))
+        assert ios_handler._resolve_mentions("test@12345678944546", data) == "test@Bob"
+        assert ios_handler._resolve_mentions("test@12345678944546.", data) == "test@Bob."
+        assert ios_handler._resolve_mentions("test@12345678944546. hi", data) == "test@Bob. hi"
+
+    @pytest.mark.parametrize("text", [
+        "user@85212345678.com",
+        "user@85212345678.co.uk",
+        "user@85212345678-sub.com",
+        "user@85212345678.123",
+        "email user@example.com",
+        "ping @1234abc",
+        "hey @all",
+    ])
+    def test_false_positives_remain_unchanged(self, text):
+        data = ChatCollection()
+        data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+        data.add_chat("1234@s.whatsapp.net", ChatStore(Device.IOS, "Bob"))
+        assert ios_handler._resolve_mentions(text, data) == text
+
+    def test_no_double_substitution(self):
+        data = ChatCollection()
+        data.add_chat("11111@lid", ChatStore(Device.IOS, "Agent @85212345678"))
+        data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+        assert ios_handler._resolve_mentions("Hi @11111", data) == "Hi @Agent @85212345678"
+
+    def test_type_guards(self):
+        data = ChatCollection()
+        data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+        assert ios_handler._resolve_mentions(None, data) is None
+        assert ios_handler._resolve_mentions("Hi @85212345678", None) == "Hi @85212345678"
+        with pytest.raises(ValueError, match="OwnIdentity or None"):
+            invalid_identity = cast(utility.OwnIdentity, (set(), "You"))
+            ios_handler._resolve_mentions("Hi @85212345678", data, invalid_identity)
+
+    def test_process_message_data_resolves_body_and_quoted_reply(self):
+        data = ChatCollection()
+        data.add_chat("12345678213456456@lid", ChatStore(Device.IOS, "Bob"))
+        data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+        message = make_message()
+        content = make_content(quoted_metadata("PARENT1234"))
+        content["ZTEXT"] = "Hi @12345678213456456 and @85212345678"
+        message_map = {"PARENT1234": "Asked @85212345678 and @12345678213456456"}
+
+        process_message_data(message, content, False, data, message_map)
+
+        assert message.data == "Hi @Bob and @Alice"
+        assert message.quoted_data == "Asked @Alice and @Bob"
+
+    def test_self_mention_from_plist_uses_full_user_name(self, tmp_path):
+        import plistlib
+
+        prefs_dir = tmp_path / "Library" / "Preferences"
+        prefs_dir.mkdir(parents=True)
+        (prefs_dir / "group.net.whatsapp.WhatsApp.shared.plist").write_bytes(
+            plistlib.dumps({
+                "OwnJabberID": "85299990000:1@s.whatsapp.net",
+                "lid": "99999999999999@lid",
+                "FullUserName": "Charlie",
+            }, fmt=plistlib.FMT_BINARY)
+        )
+        own_identity = utility._load_own_identity(tmp_path)
+        assert isinstance(own_identity, utility.OwnIdentity)
+        assert own_identity.own_users == {"85299990000", "99999999999999"}
+        assert own_identity.own_name == "Charlie"
+
+        data = ChatCollection()
+        assert ios_handler._resolve_mentions("Hi @85299990000", data, own_identity) == "Hi @Charlie"
+        assert ios_handler._resolve_mentions("Hi @99999999999999", data, own_identity) == "Hi @Charlie"
+
+    def test_self_mention_falls_back_to_you_without_full_user_name(self, tmp_path):
+        import plistlib
+
+        prefs_dir = tmp_path / "Library" / "Preferences"
+        prefs_dir.mkdir(parents=True)
+        (prefs_dir / "group.net.whatsapp.WhatsAppSMB.shared.plist").write_bytes(
+            plistlib.dumps({
+                "OwnJabberID": "85299990000@s.whatsapp.net",
+                "FullUserName": "",
+            }, fmt=plistlib.FMT_BINARY)
+        )
+        own_identity = utility._load_own_identity(tmp_path)
+        data = ChatCollection()
+        assert own_identity.own_name == "You"
+        assert ios_handler._resolve_mentions("Hi @85299990000", data, own_identity) == "Hi @You"
+
+    def test_load_own_identity_defaults_when_preferences_are_missing(self, tmp_path):
+        own_identity = utility._load_own_identity(tmp_path)
+
+        assert own_identity == utility.OwnIdentity(set(), "You")
+        assert isinstance(own_identity, utility.OwnIdentity)
+
+    def test_own_identity_normalizes_missing_values(self):
+        own_identity = utility.OwnIdentity(
+            cast(set[str], None), cast(str, None)
+        )
+
+        assert own_identity.own_users == set()
+        assert own_identity.own_name == "You"
+
+    def test_self_mention_db_fallback_when_plist_missing(self, tmp_path):
+        db = sqlite3.connect(":memory:")
+        db.row_factory = sqlite3.Row
+        db.executescript("""
+            CREATE TABLE ZWACHATSESSION (
+                Z_PK INTEGER PRIMARY KEY, ZCONTACTJID TEXT, ZPARTNERNAME TEXT, ZGROUPINFO INTEGER
+            );
+            CREATE TABLE ZWAGROUPMEMBER (Z_PK INTEGER PRIMARY KEY, ZMEMBERJID TEXT);
+            CREATE TABLE ZWAPROFILEPUSHNAME (ZJID TEXT, ZPUSHNAME TEXT);
+            CREATE TABLE ZWAMEDIAITEM (ZMESSAGE INTEGER, ZTITLE TEXT);
+            CREATE TABLE ZWAMESSAGE (
+                Z_PK INTEGER PRIMARY KEY,
+                ZCHATSESSION INTEGER,
+                ZISFROMME INTEGER,
+                ZMESSAGEDATE REAL,
+                ZTEXT TEXT,
+                ZMESSAGETYPE INTEGER,
+                ZGROUPEVENTTYPE INTEGER,
+                ZGROUPMEMBER INTEGER,
+                ZMETADATA BLOB,
+                ZSTANZAID TEXT,
+                ZSENTDATE REAL,
+                ZPUSHNAME TEXT,
+                ZTOJID TEXT
+            );
+            INSERT INTO ZWACHATSESSION VALUES (1, '123@s.whatsapp.net', 'Alice', NULL);
+            INSERT INTO ZWAMESSAGE VALUES (
+                1, 1, 0, 100, 'Ping @85299990000 and @99999999999999',
+                0, 0, NULL, NULL, 'M1', NULL, NULL, '85299990000@s.whatsapp.net'
+            );
+            INSERT INTO ZWAMESSAGE VALUES (
+                2, 1, 0, 101, 'Again',
+                0, 0, NULL, NULL, 'M2', NULL, NULL, '99999999999999@lid'
+            );
+        """)
+        data = ChatCollection()
+        data.set_system(
+            "own_identity",
+            utility.OwnIdentity({"85299990000", "99999999999999"}, "You"),
+        )
+        ios_handler.messages(db, data, str(tmp_path), Timing(0), None, (None, None), False)
+        assert "85299990000@s.whatsapp.net" not in data
+        assert "99999999999999@lid" not in data
+        assert data.get_chat("123@s.whatsapp.net").get_message(1).data == "Ping @You and @You"
+
+    def test_contact_name_takes_precedence_over_self_fallback(self):
+        data = ChatCollection()
+        data.add_chat("85299990000@s.whatsapp.net", ChatStore(Device.IOS, "My Saved Name"))
+        data.set_system(
+            "own_identity", utility.OwnIdentity({"85299990000"}, "You")
+        )
+        assert ios_handler._resolve_mentions("Hi @85299990000", data) == "Hi @My Saved Name"
 
 
 if __name__ == '__main__':

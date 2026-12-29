@@ -5,17 +5,48 @@ import json
 import os
 import logging
 import shutil
+import re
 from glob import glob
 from tqdm import tqdm
 from pathlib import Path
 from mimetypes import MimeTypes
 from markupsafe import Markup, escape
+from functools import partial
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
-from Whatsapp_Chat_Exporter.utility import APPLE_TIME, get_chat_condition, Device, normalize_phone_label
+from Whatsapp_Chat_Exporter.utility import APPLE_TIME, OwnIdentity, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
-from Whatsapp_Chat_Exporter.utility import log_missing_media
+from Whatsapp_Chat_Exporter.utility import log_missing_media, read_plist_dict, WHATSAPP_PREFS_FILES
 from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_protobuf_fields
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
+
+
+_MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)")
+
+
+def _resolve_digits(digits, data, own_identity: OwnIdentity):
+    """Resolve a numeric mention as a LID or phone-number contact."""
+    for jid in (f"{digits}@lid", f"{digits}@s.whatsapp.net"):
+        chat = data.get_chat(jid)
+        if chat is not None and chat.name:
+            return "@" + chat.name
+    if digits in own_identity.own_users:
+        return "@" + own_identity.own_name
+    return "@" + digits
+
+
+def _resolve_mentions(
+    text, data, own_identity: OwnIdentity | None = None
+):
+    """Replace @<LID> and @<phone-number> mentions with contact names."""
+    if own_identity is not None and not isinstance(own_identity, OwnIdentity):
+        raise ValueError("own_identity must be an OwnIdentity or None")
+
+    if data is None or not isinstance(text, str) or "@" not in text:
+        return text
+
+    identity = own_identity or OwnIdentity(set(), "You")
+    resolver = partial(_resolve_digits, data=data, own_identity=identity)
+    return _MENTION_RE.sub(lambda m: resolver(m.group(1)), text)
 
 
 def contacts(db, data):
@@ -271,6 +302,8 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
         if title and title != stanza_id:
             message_map[title] = entry
 
+    own_identity = data.get_system("own_identity")
+
     # Process each message
     with tqdm(total=total_row_number, desc="Processing messages", unit="msg", leave=False) as pbar:
         while (content := c.fetchone()) is not None:
@@ -300,7 +333,13 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
 
             # Process message data
             invalid = process_message_data(
-                message, content, is_group_message, data, message_map)
+                message,
+                content,
+                is_group_message,
+                data,
+                message_map,
+                own_identity=own_identity
+            )
             message.edited = _is_edited(content["ZMESSAGETYPE"], content["ZPUSHNAME"])
 
             # Add valid messages to chat
@@ -418,7 +457,7 @@ def _system_message_text(content, sender, is_group_message, data):
     }.get(event)
 
 
-def process_message_data(message, content, is_group_message, data, message_map):
+def process_message_data(message, content, is_group_message, data, message_map, *, own_identity=None):
     """Process and set message data from content row."""
     # Handle group sender info
     if is_group_message and content["ZISFROMME"] == 0:
@@ -465,7 +504,12 @@ def process_message_data(message, content, is_group_message, data, message_map):
                 resolved_stanza, quoted_text = raw_key, lookup
 
             message.reply = resolved_stanza
-            message.quoted_data = quoted_text or "Message deleted"
+            message.quoted_data = (
+                _resolve_mentions(quoted_text, data, own_identity)
+                if quoted_text
+                else "Message deleted"
+            )
+
 
     # Skip poll vote update messages (type 66)
     if content["ZMESSAGETYPE"] == 66:
@@ -482,6 +526,7 @@ def process_message_data(message, content, is_group_message, data, message_map):
 
     # Process message text
     process_message_text(message, content)
+    message.data = _resolve_mentions(message.data, data, own_identity)
 
     return False  # Message is valid
 
@@ -627,10 +672,12 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     # Process each media item
     mime = MimeTypes()
     missing = 0
+    own_identity = data.get_system("own_identity")
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := c.fetchone()) is not None:
-            if not process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files,
-                                      embed_exif, rename_media, timezone_offset):
+            if not process_media_item(
+                content, data, media_folder, mime, separate_media, fix_dot_files,
+                embed_exif, rename_media, timezone_offset, own_identity=own_identity):
                 missing += 1
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
@@ -640,7 +687,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
 
 
 def process_media_item(content, data, media_folder, mime, separate_media, fix_dot_files=False,
-                       embed_exif=False, rename_media=False, timezone_offset=0):
+                       embed_exif=False, rename_media=False, timezone_offset=0, *, own_identity=None):
     """Process a single media item. Returns whether its file exists."""
     file_path = f"{media_folder}/Message/{content['ZMEDIALOCALPATH']}"
     current_chat = data.get_chat(content["ZCONTACTJID"])
@@ -649,7 +696,7 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
 
     # Add caption if available
     if content["ZTITLE"] is not None:
-        message.caption = content["ZTITLE"]
+        message.caption = _resolve_mentions(content["ZTITLE"], data, own_identity)
 
     if os.path.isfile(file_path):
         # Set MIME type

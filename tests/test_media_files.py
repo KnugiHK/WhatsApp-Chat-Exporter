@@ -328,6 +328,38 @@ def test_process_media_item_missing_media(tmp_path: Path):
     assert message.meta is True
 
 
+def test_ios_process_media_item_resolves_caption_mentions(tmp_path: Path):
+    media_folder = tmp_path / "WhatsAppMedia"
+    media_file = media_folder / "Message" / "85212345678.jpg"
+    media_file.parent.mkdir(parents=True)
+    media_file.write_bytes(b"image")
+
+    data = ChatCollection()
+    chat = ChatStore(Device.IOS, "Group")
+    msg = Message(from_me=False, timestamp=1700000000, time="12:00", key_id="k1", message_type=1)
+    chat.add_message("message-1", msg)
+    data.add_chat("group@g.us", chat)
+    data.add_chat("12345678213456456@lid", ChatStore(Device.IOS, "Bob"))
+    data.add_chat("85212345678@s.whatsapp.net", ChatStore(Device.IOS, "Alice"))
+
+    ios_handler.process_media_item(
+        {
+            "ZCONTACTJID": "group@g.us",
+            "ZMESSAGE": "message-1",
+            "ZMEDIALOCALPATH": "85212345678.jpg",
+            "ZVCARDSTRING": "image/jpeg",
+            "ZTITLE": "Photo with @12345678213456456 and @85212345678",
+        },
+        data,
+        str(media_folder),
+        MimeTypes(),
+        False,
+    )
+
+    assert msg.caption == "Photo with @Bob and @Alice"
+    assert msg.data == "Message/85212345678.jpg"
+
+
 def test_media_base_formats_windows_posix_and_relative_paths():
     cases = [
         # (media_folder, os_sep, is_abs, expected_media_base)

@@ -16,6 +16,8 @@ from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
 from Whatsapp_Chat_Exporter.utility import (
     APPLE_TIME,
     Crypt,
+    _infer_own_users_from_db,
+    _load_own_identity,
     get_call_log_selection,
     get_message_mentions_selection,
     get_reactions_selection,
@@ -718,6 +720,11 @@ def process_messages(args, data: ChatCollection) -> None:
             data.set_system("call_log_sql", get_call_log_selection(db))
         else:
             message_handler = ios_handler
+            # Load own identity for mentions
+            own_identity = _load_own_identity(args.media)
+            if not own_identity.own_users:
+                own_identity.own_users = _infer_own_users_from_db(db)
+            data.set_system("own_identity", own_identity)
 
         message_handler.messages(
             db, data, args.media, timing, args.filter_date,
