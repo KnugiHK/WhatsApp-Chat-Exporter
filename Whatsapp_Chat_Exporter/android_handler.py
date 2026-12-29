@@ -1898,6 +1898,7 @@ def create_txt(data, output):
     """Generate text files from chat data."""
     os.makedirs(output, exist_ok=True)
     used_names = set()
+    output = os.path.realpath(output)
 
     for jik, chat in data.items():
         if len(chat) == 0:
@@ -1910,7 +1911,7 @@ def create_txt(data, output):
             contact = jik.replace('+', '')
 
         file_name = _get_unique_txt_name(_safe_txt_name(contact, jik), jik, used_names)
-        output_file = sanitize_path_join(os.path.realpath(output), f"{file_name}.txt")
+        output_file = sanitize_path_join(output, f"{file_name}.txt")
 
         with open(output_file, "w", encoding="utf8") as f:
             for message in chat.values():
