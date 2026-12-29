@@ -285,11 +285,35 @@ def test_resolve_worker_count_bounds(monkeypatch):
     monkeypatch.setattr(android_handler.os, "cpu_count", lambda: 8)
     assert android_handler._resolve_worker_count(0) == 1
     assert android_handler._resolve_worker_count(1) == 1
+    assert android_handler._resolve_worker_count(10, max_workers=0) == 1
     assert android_handler._resolve_worker_count(2) == 2
     assert android_handler._resolve_worker_count(10) == android_handler._DEFAULT_MAX_HTML_WORKERS
     assert android_handler._resolve_worker_count(10, max_workers=1) == 1
     assert android_handler._resolve_worker_count(10, max_workers=2) == 2
     assert android_handler._resolve_worker_count(10, max_workers=32) == 8
+
+
+def test_zero_rendering_workers_disables_process_pool(tmp_path, monkeypatch):
+    chats = _make_renderable_collection([
+        ("1@s.whatsapp.net", "Alpha", 2),
+        ("2@s.whatsapp.net", "Beta", 3),
+    ])
+    monkeypatch.setattr(android_handler, "get_status_location", lambda *args: "")
+    monkeypatch.setattr(android_handler, "get_tailwind_location", lambda *args: "")
+
+    def fail_if_process_pool_created(*args, **kwargs):
+        pytest.fail("rendering-worker=0 must not create a process pool")
+
+    monkeypatch.setattr(android_handler, "ProcessPoolExecutor", fail_if_process_pool_created)
+
+    android_handler.create_html(
+        chats,
+        str(tmp_path / "out"),
+        headline="Chat history with ??",
+        max_workers=0,
+    )
+
+    assert len(list((tmp_path / "out").glob("*.html"))) == 2
 
 
 def test_parallel_create_html_unique_filenames_and_single_chat_parity(tmp_path, monkeypatch):

@@ -210,8 +210,11 @@ def setup_argument_parser() -> ArgumentParser:
         help="The custom headline for the HTML output. Use '??' as a placeholder for the chat name"
     )
     html_group.add_argument(
-        "--rendering-worker", dest="rendering_worker", default=None, type=int,
-        help="Maximum number of worker processes for HTML rendering (default: automatic)"
+        "--rendering-worker", dest="rendering_worker", default=None, type=int, metavar="N",
+        help=(
+            "Maximum worker processes for HTML rendering. "
+            "Use 0 for sequential rendering (default: automatic)."
+        )
     )
 
     # Media handling
