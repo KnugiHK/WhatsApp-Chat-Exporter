@@ -103,7 +103,10 @@ class BPListReader:
 
     def __unpackDate(self, offset):
         td = int(struct.unpack(">d", self.data[offset+1:offset+9])[0])
-        return datetime(year=2001, month=1, day=1) + timedelta(seconds=td)
+        try:
+            return datetime(year=2001, month=1, day=1) + timedelta(seconds=td)
+        except OverflowError:
+            return datetime.max if td >= 0 else datetime.min
 
     def __unpackItem(self, offset):
         '''__unpackItem(offset)
