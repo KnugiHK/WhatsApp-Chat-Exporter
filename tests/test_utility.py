@@ -156,6 +156,47 @@ class TestSanitizeExcept:
         html = "Line 1<br>Line 2"
         assert sanitize_except(html, **kwargs) == Markup("Line 1<br>Line 2")
 
+    def test_none_and_empty_fast_path(self):
+        assert sanitize_except(None) == Markup("")
+        assert sanitize_except("") == Markup("")
+        assert sanitize_except(Markup("")) == Markup("")
+
+    def test_plain_text_with_quotes_and_gt_escaped(self):
+        # No '<' or '&', but still contains chars escaped by handle_data()
+        assert sanitize_except("5 > 3 and 'hi' \"bye\"") == Markup("5 &gt; 3 and &#39;hi&#39; &#34;bye&#34;")
+        assert sanitize_except(Markup("5 > 3 and 'hi'")) == Markup("5 > 3 and 'hi'")
+
+    def test_entities_charrefs_comments_and_nested_tags(self):
+        assert sanitize_except("a &amp; b &lt;c&gt; &#39;d&#39; &#x27;e&#x27;") == Markup(
+            "a &amp; b &lt;c&gt; &#39;d&#39; &#x27;e&#x27;"
+        )
+        assert sanitize_except("<!-- secret --><script>alert(1)</script>") == Markup(
+            "&lt;!-- secret --&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+        )
+        assert sanitize_except("<b><b>nested</b></b>", tags=("b",)) == Markup(
+            "<b><b>nested</b></b>"
+        )
+        assert sanitize_except("<b>unclosed") == Markup("&lt;b&gt;unclosed")
+        # Calling again with a reusable parser must not leak active_allowed_tags or parts
+        assert sanitize_except("</b>orphan") == Markup("&lt;/b&gt;orphan")
+        assert sanitize_except("<b>ok</b>", tags=("b",)) == Markup("<b>ok</b>")
+
+    def test_markup_and_str_cache_keys_do_not_collide(self):
+        from Whatsapp_Chat_Exporter import sanitizer
+        sanitizer._sanitize_default_cached.cache_clear()
+
+        payload = "it's <script>alert(1)</script>"
+        res_str = sanitize_except(payload)
+        res_markup = sanitize_except(Markup(payload))
+        assert res_str == Markup("it&#39;s &lt;script&gt;alert(1)&lt;/script&gt;")
+        assert res_markup == Markup("it's &lt;script&gt;alert(1)&lt;/script&gt;")
+
+        # Oversized strings bypass cache to keep memory bounded
+        before = sanitizer._sanitize_default_cached.cache_info().currsize
+        long_html = "a<br>" + ("x" * (sanitizer._SANITIZE_CACHE_MAX_LEN + 50))
+        assert sanitize_except(long_html) == Markup(long_html)
+        assert sanitizer._sanitize_default_cached.cache_info().currsize == before
+
 class TestCachedUrlize:
     def _render_both(self, value, expr="value | urlize(none, true, '_blank')", autoescape=True):
         default_env = jinja2.Environment(autoescape=autoescape)
