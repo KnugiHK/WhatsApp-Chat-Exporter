@@ -11,79 +11,15 @@ from tqdm import tqdm
 from pathlib import Path
 from mimetypes import MimeTypes
 from markupsafe import Markup, escape
-from functools import partial
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, OwnIdentity, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
-from Whatsapp_Chat_Exporter.utility import log_missing_media, ZMetadata
-from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_protobuf_fields
+from Whatsapp_Chat_Exporter.utility import log_missing_media, normalize_mention_jid
+from Whatsapp_Chat_Exporter.protobuf_decoder import decode_poll_from_receipt_blob, decode_protobuf_fields, parse_zmetadata
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
 _MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)", re.ASCII)
-_ALLOWED_SUFFIXES = frozenset({"lid", "s.whatsapp.net"})
-
-
-def _normalize_mention_jid(jid: str) -> str | None:
-    """Return `<digits>@<suffix>`, dropping any `:device` part."""
-    user_part, sep, domain = jid.strip().partition("@")
-    if not sep or domain not in _ALLOWED_SUFFIXES:
-        return None
-
-    user, colon, device = user_part.partition(":")
-    if not (user.isascii() and user.isdigit()):
-        return None
-    if colon and not (device.isascii() and device.isdigit()):
-        return None
-
-    return f"{user}@{domain}"
-
-
-def _parse_zmetadata(
-    metadata: bytes | bytearray | memoryview | None,
-) -> ZMetadata:
-    """Parse quoted reply ID and mentioned JIDs from a ZMETADATA protobuf blob.
-
-    Protobuf schema:
-        message ZMetadata {
-            string quoted_id = 5;            // First non-empty quoted message ID
-            repeated string mentioned_jids = 8; // Raw JIDs normalized to <digits>@<suffix>
-        }
-
-    Args:
-        metadata (bytes | bytearray | memoryview | None): The ZMETADATA protobuf blob.
-
-    Returns:
-        ZMetadata: Parsed `quoted_id` and deduplicated `mentioned_jids` tuple.
-    """
-    if not metadata or not isinstance(metadata, (bytes, bytearray, memoryview)):
-        return ZMetadata()
-
-    quoted_id = None
-    mentioned_jids = []
-    seen_jids = set()
-
-    for field_num, wire_type, value in decode_protobuf_fields(bytes(metadata)):
-        if wire_type != "bytes":
-            continue
-        if field_num == 5 and quoted_id is None:
-            try:
-                decoded = value.decode("utf-8").strip()
-            except UnicodeDecodeError:
-                continue
-            if decoded:
-                quoted_id = decoded
-        elif field_num == 8:
-            try:
-                decoded = value.decode("utf-8")
-            except UnicodeDecodeError:
-                continue
-            canonical = _normalize_mention_jid(decoded)
-            if canonical and canonical not in seen_jids:
-                seen_jids.add(canonical)
-                mentioned_jids.append(canonical)
-
-    return ZMetadata(quoted_id=quoted_id, mentioned_jids=tuple(mentioned_jids))
 
 
 def _resolve_digits(digits, data, own_identity: OwnIdentity):
@@ -122,7 +58,7 @@ def _resolve_mentions(
     for jid in mentioned_jids:
         if not isinstance(jid, str):
             continue
-        canonical = _normalize_mention_jid(jid)
+        canonical = normalize_mention_jid(jid)
         if canonical is not None:
             user = canonical.split("@", 1)[0]
             metadata_jids_by_user.setdefault(user, []).append(canonical)
@@ -383,7 +319,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
     for stanza_id, text, title, msg_type, metadata in cursor2.fetchall():
         # If deleted (type 14) or empty text, set text to None so it falls back to "Message deleted"
         clean_text = text.strip() if (msg_type != 14 and text and text.strip()) else None
-        parent_mentions = _parse_zmetadata(metadata).mentioned_jids
+        parent_mentions = parse_zmetadata(metadata).mentioned_jids
         entry = (stanza_id, clean_text, parent_mentions)
 
         # Map primary stanza_id
@@ -578,7 +514,7 @@ def process_message_data(message, content, is_group_message, data, message_map, 
     if content["ZMESSAGETYPE"] == 6:
         return process_metadata_message(message, content, is_group_message, data)
 
-    parsed_metadata = _parse_zmetadata(content["ZMETADATA"])
+    parsed_metadata = parse_zmetadata(content["ZMETADATA"])
 
     # Handle quoted replies
     if raw_key := parsed_metadata.quoted_id:
@@ -791,7 +727,7 @@ def process_media_item(content, data, media_folder, mime, separate_media, fix_do
 
     # Add caption if available
     if content["ZTITLE"] is not None:
-        mentioned_jids = _parse_zmetadata(content["ZMETADATA"]).mentioned_jids
+        mentioned_jids = parse_zmetadata(content["ZMETADATA"]).mentioned_jids
         message.caption = _resolve_mentions(
             content["ZTITLE"], data, own_identity, mentioned_jids
         )

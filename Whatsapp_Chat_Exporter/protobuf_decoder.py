@@ -8,6 +8,8 @@ with no external protobuf library dependency.
 
 import struct
 
+from Whatsapp_Chat_Exporter.utility import ZMetadata, normalize_mention_jid
+
 
 def _decode_varint(data, pos):
     """Decode a protobuf varint starting at pos.
@@ -189,3 +191,49 @@ def decode_poll_from_receipt_blob(receipt_blob):
         'options': options,
         'votes': votes,
     }
+
+def parse_zmetadata(
+    metadata: bytes | bytearray | memoryview | None,
+) -> ZMetadata:
+    """Parse quoted reply ID and mentioned JIDs from a ZMETADATA protobuf blob.
+
+    Protobuf schema:
+        message ZMetadata {
+            string quoted_id = 5;            // First non-empty quoted message ID
+            repeated string mentioned_jids = 8; // Raw JIDs normalized to <digits>@<suffix>
+        }
+
+    Args:
+        metadata (bytes | bytearray | memoryview | None): The ZMETADATA protobuf blob.
+
+    Returns:
+        ZMetadata: Parsed `quoted_id` and deduplicated `mentioned_jids` tuple.
+    """
+    if not metadata or not isinstance(metadata, (bytes, bytearray, memoryview)):
+        return ZMetadata()
+
+    quoted_id = None
+    mentioned_jids = []
+    seen_jids = set()
+
+    for field_num, wire_type, value in decode_protobuf_fields(bytes(metadata)):
+        if wire_type != "bytes":
+            continue
+        if field_num == 5 and quoted_id is None:
+            try:
+                decoded = value.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                continue
+            if decoded:
+                quoted_id = decoded
+        elif field_num == 8:
+            try:
+                decoded = value.decode("utf-8")
+            except UnicodeDecodeError:
+                continue
+            canonical = normalize_mention_jid(decoded)
+            if canonical and canonical not in seen_jids:
+                seen_jids.add(canonical)
+                mentioned_jids.append(canonical)
+
+    return ZMetadata(quoted_id=quoted_id, mentioned_jids=tuple(mentioned_jids))

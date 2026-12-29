@@ -30,6 +30,7 @@ ROW_SIZE = 0x3D0
 _TAILWIND_URL = "https://cdnjs.cloudflare.com/ajax/libs/tailwindcss-browser/4.3.5/index.global.min.js"
 _TAILWIND_SHA512 = "sha512-xCs21RNfgPY1W7cfdGRgRrPeXBUEYMc2sOngj6u7tWum4FtlCIRmFpDBUZ8pJUVeV3rSnPIHeqkhOawpfqM3Dg=="
 SIZE_PREFIXES = "KMGTPEZY"
+_ALLOWED_SUFFIXES = frozenset({"lid", "s.whatsapp.net"})
 
 
 def _download(url: str) -> bytes:
@@ -923,6 +924,21 @@ def log_missing_media(missing: int, looked_up: int, media_folder: str) -> None:
         f"{missing} of {looked_up} media files were not found in {os.path.abspath(media_folder)}.\n"
         'The output shows them as "The media is missing".'
     )
+
+
+def normalize_mention_jid(jid: str) -> str | None:
+    """Return `<digits>@<suffix>`, dropping any `:device` part."""
+    user_part, sep, domain = jid.strip().partition("@")
+    if not sep or domain not in _ALLOWED_SUFFIXES:
+        return None
+
+    user, colon, device = user_part.partition(":")
+    if not (user.isascii() and user.isdigit()):
+        return None
+    if colon and not (device.isascii() and device.isdigit()):
+        return None
+
+    return f"{user}@{domain}"
 
 
 # Android Specific

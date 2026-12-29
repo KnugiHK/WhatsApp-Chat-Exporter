@@ -8,6 +8,7 @@ from Whatsapp_Chat_Exporter import ios_handler, utility
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore
 from Whatsapp_Chat_Exporter.data_model import Message, Timing
 from Whatsapp_Chat_Exporter.ios_handler import process_message_data
+from Whatsapp_Chat_Exporter.protobuf_decoder import parse_zmetadata
 
 
 def encoded_info(fields):
@@ -749,7 +750,7 @@ class TestZMetadataMentions:
     def test_parse_field_8_mention_and_ignores_field_68(self):
         blob = _pb_bytes(8, b"256541654321874@lid") + _pb_bytes(68, bytes(range(32)))
 
-        parsed = ios_handler._parse_zmetadata(blob)
+        parsed = parse_zmetadata(blob)
 
         assert parsed.quoted_id is None
         assert parsed.mentioned_jids == ("256541654321874@lid",)
@@ -768,7 +769,7 @@ class TestZMetadataMentions:
             + _pb_bytes(8, b"333@lid")
         )
 
-        parsed = ios_handler._parse_zmetadata(blob)
+        parsed = parse_zmetadata(blob)
 
         assert parsed.mentioned_jids == ("111@lid", "222@s.whatsapp.net", "333@lid")
 
@@ -783,7 +784,7 @@ class TestZMetadataMentions:
         b"\x2b\x01",  # unknown wire type
     ])
     def test_parse_invalid_or_truncated_metadata_returns_empty(self, bad_metadata):
-        parsed = ios_handler._parse_zmetadata(bad_metadata)
+        parsed = parse_zmetadata(bad_metadata)
 
         assert parsed.quoted_id is None
         assert parsed.mentioned_jids == ()
@@ -793,7 +794,7 @@ class TestZMetadataMentions:
         field_8 = _pb_bytes(8, b"256541654321874@lid")
 
         for blob in (field_5 + field_8, field_8 + field_5):
-            parsed = ios_handler._parse_zmetadata(blob)
+            parsed = parse_zmetadata(blob)
             assert parsed.quoted_id == "PARENT1234"
             assert parsed.mentioned_jids == ("256541654321874@lid",)
 
@@ -856,10 +857,10 @@ class TestZMetadataMentions:
         )
 
     def test_device_qualified_mention_jids_are_normalized(self):
-        parsed_single = ios_handler._parse_zmetadata(_pb_bytes(8, b"5551234:2@lid"))
+        parsed_single = parse_zmetadata(_pb_bytes(8, b"5551234:2@lid"))
         assert parsed_single.mentioned_jids == ("5551234@lid",)
 
-        parsed_dedup = ios_handler._parse_zmetadata(
+        parsed_dedup = parse_zmetadata(
             _pb_bytes(8, b"5551234:0@lid") + _pb_bytes(8, b"5551234@lid")
         )
         assert parsed_dedup.mentioned_jids == ("5551234@lid",)
