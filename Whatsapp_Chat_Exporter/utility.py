@@ -19,7 +19,7 @@ from enum import IntEnum
 from tqdm import tqdm
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
 from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
-from typing import Any, NamedTuple
+from typing import Any
 from enum import StrEnum, IntEnum
 from pathlib import Path
 from contextlib import closing
@@ -957,7 +957,8 @@ class FilterType(StrEnum):
     GROUP_NAME = "group name"
 
 
-class OptionalSQL(NamedTuple):
+@dataclass(frozen=True)
+class OptionalSQL:
     selection: str
     join: str
 
