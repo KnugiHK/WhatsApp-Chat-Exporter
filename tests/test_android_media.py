@@ -51,7 +51,7 @@ def _process(media_folder, message, file_path, mime_type):
     chat.add_message(1, message)
     content = {"key_remote_jid": CHAT, "message_row_id": 1, "file_path": file_path,
                "mime_type": mime_type, "thumbnail": None, "file_hash": None}
-    _process_single_media(data, content, str(media_folder), MimeTypes(), False)
+    _process_single_media(data, content, str(media_folder), MimeTypes(), False, set())
     return message
 
 
@@ -119,7 +119,7 @@ def test_document_caption_comes_from_media_caption(media_folder):
     assert message.caption == "Please sign page 2"
     content = {"key_remote_jid": CHAT, "message_row_id": 1, "file_path": "Media/missing.pdf",
                "mime_type": "application/pdf", "thumbnail": None, "file_hash": None}
-    _process_single_media(data, content, str(media_folder), MimeTypes(), False)
+    _process_single_media(data, content, str(media_folder), MimeTypes(), False, set())
     assert message.caption == "Please sign page 2"
 
 
@@ -128,7 +128,7 @@ def test_document_title_is_not_a_caption(media_folder, caplog):
     assert message.caption is None
     content = {"key_remote_jid": CHAT, "message_row_id": 1, "file_path": "Media/missing.pdf",
                "mime_type": "application/pdf", "thumbnail": None, "file_hash": None}
-    _process_single_media(data, content, str(media_folder), MimeTypes(), False)
+    _process_single_media(data, content, str(media_folder), MimeTypes(), False, set())
     assert message.caption is None
     assert "fallback" not in caplog.text
 
@@ -198,7 +198,7 @@ def _run(tmp_path, file_exists, file_path="Media/IMG-1.jpg"):
     chat.add_message(1, Message(from_me=False, timestamp=1700000000, time=1700000000, key_id="1"))
     content = {"file_path": file_path, "key_remote_jid": CHAT_JID, "message_row_id": 1,
                "mime_type": "image/jpeg", "thumbnail": None, "file_hash": None}
-    _process_single_media(data, content, str(tmp_path), MimeTypes(), separate_media=False)
+    _process_single_media(data, content, str(tmp_path), MimeTypes(), separate_media=False, created_dirs=set())
     return chat.get_message(1)
 
 

@@ -194,6 +194,7 @@ def test_android_media_base_is_not_overwritten_when_already_set(tmp_path: Path):
         str(tmp_path),
         MimeTypes(),
         False,
+        set(),
     )
 
     assert chat.media_base == "custom_base/"

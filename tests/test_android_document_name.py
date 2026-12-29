@@ -30,7 +30,7 @@ def _process(media_folder, message_type, data, file_path, mime_type, caption=Non
     chat.add_message(1, message)
     content = {"key_remote_jid": CHAT, "message_row_id": 1, "file_path": file_path,
                "mime_type": mime_type, "thumbnail": None, "file_hash": None}
-    _process_single_media(collection, content, str(media_folder), MimeTypes(), False)
+    _process_single_media(collection, content, str(media_folder), MimeTypes(), False, set())
     return message, chat
 
 

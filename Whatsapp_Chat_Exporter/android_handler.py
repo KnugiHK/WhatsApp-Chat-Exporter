@@ -928,10 +928,12 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
 
     missing = 0
     looked_up = 0
+    created_dirs = set()
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
         while (content := _fetch_row_safely(content_cursor)) is not None:
-            found = _process_single_media(data, content, resolved_media_folder, mime, separate_media,
-                                          fix_dot_files, embed_exif, rename_media, timezone_offset)
+            found = _process_single_media(
+                data, content, resolved_media_folder, mime, separate_media, created_dirs,
+                fix_dot_files, embed_exif, rename_media, timezone_offset)
             if found is not None:
                 looked_up += 1
                 missing += not found
@@ -1090,8 +1092,10 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
     return cursor
 
 
-def _process_single_media(data, content, media_folder, mime, separate_media, fix_dot_files=False,
-                          embed_exif=False, rename_media=False, timezone_offset=0):
+def _process_single_media(
+        data, content, media_folder, mime, separate_media, created_dirs, 
+        fix_dot_files=False, embed_exif=False, rename_media=False, timezone_offset=0,
+    ):
     """
     Process a single media file. Returns whether its file exists, or None if the
     row was skipped or the media was never downloaded.
@@ -1161,7 +1165,9 @@ def _process_single_media(data, content, media_folder, mime, separate_media, fix
             current_filename = os.path.basename(file_path)
             new_folder = os.path.join(
                 media_folder, "separated", chat_display_name)
-            Path(new_folder).mkdir(parents=True, exist_ok=True)
+            if new_folder not in created_dirs:
+                Path(new_folder).mkdir(parents=True, exist_ok=True)
+                created_dirs.add(new_folder)
             new_path = os.path.join(new_folder, current_filename)
             # Use timestamp processing if enabled
             if embed_exif or rename_media:
