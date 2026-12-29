@@ -1321,6 +1321,13 @@ class OwnIdentity:
         self.own_name = self.own_name or "You"
 
 
+@dataclass(frozen=True)
+class ZMetadata:
+    quoted_id: str | None = None
+    mentioned_jids: tuple[str, ...] = ()
+
+
+
 def _jid_user(jid):
     return jid.split("@", 1)[0].split(":", 1)[0]
 

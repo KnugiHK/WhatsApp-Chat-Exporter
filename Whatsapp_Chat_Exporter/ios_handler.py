@@ -15,12 +15,50 @@ from functools import partial
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, OwnIdentity, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
-from Whatsapp_Chat_Exporter.utility import log_missing_media, read_plist_dict, WHATSAPP_PREFS_FILES
+from Whatsapp_Chat_Exporter.utility import log_missing_media, ZMetadata
 from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_protobuf_fields
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
 _MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)")
+
+
+def _parse_zmetadata(
+    metadata: bytes | bytearray | memoryview | None,
+) -> ZMetadata:
+    """Parse quoted reply ID and mentioned JIDs from a ZMETADATA protobuf blob.
+
+    Protobuf schema:
+        message ZMetadata {
+            string quoted_id = 5;            // First non-empty quoted message ID
+            repeated string mentioned_jids = 8; // Raw JIDs normalized to <digits>@<suffix>
+        }
+
+    Args:
+        metadata (bytes | bytearray | memoryview | None): The ZMETADATA protobuf blob.
+
+    Returns:
+        ZMetadata: Parsed `quoted_id` and deduplicated `mentioned_jids` tuple.
+    """
+    if not metadata or not isinstance(metadata, (bytes, bytearray, memoryview)):
+        return ZMetadata()
+
+    quoted_id = None
+    mentioned_jids = []
+    seen_jids = set()
+
+    for field_num, wire_type, value in decode_protobuf_fields(bytes(metadata)):
+        if wire_type != "bytes":
+            continue
+        if field_num == 5 and quoted_id is None:
+            try:
+                decoded = value.decode("utf-8").strip()
+            except UnicodeDecodeError:
+                continue
+            if decoded:
+                quoted_id = decoded
+
+    return ZMetadata(quoted_id=quoted_id, mentioned_jids=tuple(mentioned_jids))
 
 
 def _resolve_digits(digits, data, own_identity: OwnIdentity):
@@ -488,20 +526,19 @@ def process_message_data(message, content, is_group_message, data, message_map, 
         return process_metadata_message(message, content, is_group_message, data)
 
     # Handle quoted replies
-    metadata = content["ZMETADATA"]
-    if metadata and len(metadata) >= 2 and metadata[0] == 0x2A:
-        # The byte after the 0x2A tag is the length of the quoted message ID
-        quoted_len = metadata[1]
-        quoted_bytes = metadata[2 : 2 + quoted_len]
+    if raw_key := parsed_metadata.quoted_id:
+        lookup = message_map.get(raw_key)
+        resolved_stanza, quoted_text, parent_mentions = raw_key, None, ()
 
-        if len(quoted_bytes) == quoted_len:
-            raw_key = quoted_bytes.decode("utf-8", errors="ignore").strip()
-
-            lookup = message_map.get(raw_key, (raw_key, None))
-            if isinstance(lookup, tuple):
-                resolved_stanza, quoted_text = lookup
-            else:
-                resolved_stanza, quoted_text = raw_key, lookup
+        match lookup:
+            case tuple((resolved_stanza, quoted_text, parent_mentions, *_)):
+                pass
+            case tuple((resolved_stanza, quoted_text)):
+                pass
+            case tuple():
+                pass
+            case _:
+                quoted_text = lookup
 
             message.reply = resolved_stanza
             message.quoted_data = (
