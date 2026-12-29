@@ -149,6 +149,17 @@ def test_sanity_check(command_runner):
     assert result.returncode == 2
 
 
+def test_rendering_worker_option_is_passed_to_html_pipeline(monkeypatch):
+    args = exporter_main.setup_argument_parser().parse_args(["--rendering-worker", "3"])
+    create_html = MagicMock()
+    monkeypatch.setattr(exporter_main.android_handler, "create_html", create_html)
+
+    exporter_main.create_output_files(args, {})
+
+    assert args.rendering_worker == 3
+    assert create_html.call_args.kwargs["max_workers"] == 3
+
+
 def test_licenses_is_only_available_in_nuitka_binary(command_runner):
     """The license notices are only embedded in the standalone binaries."""
     result = command_runner(["wtsexporter", "--licenses"], False)

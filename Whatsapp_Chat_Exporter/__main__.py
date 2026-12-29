@@ -209,6 +209,10 @@ def setup_argument_parser() -> ArgumentParser:
         "--headline", dest="headline", default="Chat history with ??",
         help="The custom headline for the HTML output. Use '??' as a placeholder for the chat name"
     )
+    html_group.add_argument(
+        "--rendering-worker", dest="rendering_worker", default=None, type=int,
+        help="Maximum number of worker processes for HTML rendering (default: automatic)"
+    )
 
     # Media handling
     media_group = parser.add_argument_group('Media Handling')
@@ -852,7 +856,8 @@ def create_output_files(args, data: ChatCollection) -> None:
             args.no_avatar,
             args.telegram_theme,
             args.headline,
-            args.embed_css
+            args.embed_css,
+            max_workers=args.rendering_worker,
         )
 
     # Create text files if requested
@@ -977,7 +982,8 @@ def process_exported_chat(args, data: ChatCollection) -> None:
             args.no_avatar,
             args.telegram_theme,
             args.headline,
-            args.embed_css
+            args.embed_css,
+            max_workers=args.rendering_worker,
         )
 
     # Copy files to output directory
@@ -1080,7 +1086,8 @@ def main():
             args.no_avatar,
             args.telegram_theme,
             args.headline,
-            args.embed_css
+            args.embed_css,
+            max_workers=args.rendering_worker,
         )
     elif args.exported:
         # Process exported chat

@@ -256,3 +256,130 @@ def test_every_next_and_previous_points_to_a_written_page(monkeypatch):
         for _, next_page, previous_page in pages.values():
             for target in (next_page, previous_page):
                 assert target is False or target in pages, (lengths, target, sorted(pages))
+
+
+# Parallel HTML rendering
+
+def _make_renderable_collection(specs):
+    """Build a ChatCollection with real picklable ChatStore/Message objects."""
+    from Whatsapp_Chat_Exporter.data_model import ChatCollection
+
+    collection = ChatCollection()
+    for contact, name, count in specs:
+        chat = ChatStore(Device.ANDROID, name=name)
+        for i in range(1, count + 1):
+            msg = Message(
+                from_me=(i % 2 == 0),
+                timestamp=1700000000 + i * 60,
+                time="10:00",
+                key_id=f"{contact}_k{i}",
+                message_type=0,
+            )
+            msg.data = f"Hello {name} #{i}"
+            chat.add_message(str(i), msg)
+        collection.add_chat(contact, chat)
+    return collection
+
+
+def test_resolve_worker_count_bounds(monkeypatch):
+    monkeypatch.setattr(android_handler.os, "cpu_count", lambda: 8)
+    assert android_handler._resolve_worker_count(0) == 1
+    assert android_handler._resolve_worker_count(1) == 1
+    assert android_handler._resolve_worker_count(2) == 2
+    assert android_handler._resolve_worker_count(10) == android_handler._DEFAULT_MAX_HTML_WORKERS
+    assert android_handler._resolve_worker_count(10, max_workers=1) == 1
+    assert android_handler._resolve_worker_count(10, max_workers=2) == 2
+    assert android_handler._resolve_worker_count(10, max_workers=32) == 8
+
+
+def test_parallel_create_html_unique_filenames_and_single_chat_parity(tmp_path, monkeypatch):
+    seq_dir = tmp_path / "seq"
+    par_dir = tmp_path / "par"
+    chats = _make_renderable_collection([
+        ("123-1@g.us", "Same Chat", 3),
+        ("456-2@g.us", "same chat", 8),
+        ("789-3@g.us", "Another Chat", 1),
+    ])
+    monkeypatch.setattr(android_handler, "get_status_location", lambda *args: "status.css")
+    monkeypatch.setattr(android_handler, "get_tailwind_location", lambda *args: "tailwind.js")
+
+    android_handler.create_html(
+        chats, str(seq_dir), headline="Chat history with ??", max_workers=1
+    )
+    android_handler.create_html(
+        chats, str(par_dir), headline="Chat history with ??", max_workers=2
+    )
+
+    seq_files = {p.name: p.read_bytes() for p in seq_dir.glob("*.html")}
+    par_files = {p.name: p.read_bytes() for p in par_dir.glob("*.html")}
+    assert set(seq_files) == {"Same-Chat.html", "same-chat_1.html", "Another-Chat.html"}
+    assert par_files == seq_files
+
+
+def test_parallel_create_html_paginated_parity(tmp_path, monkeypatch):
+    seq_dir = tmp_path / "seq_paged"
+    par_dir = tmp_path / "par_paged"
+    chats = _make_renderable_collection([
+        ("1@s.whatsapp.net", "Alpha", 12),
+        ("2@s.whatsapp.net", "alpha", 10),
+        ("3@s.whatsapp.net", "Beta", 5),
+    ])
+    monkeypatch.setattr(android_handler, "get_status_location", lambda *args: "status.css")
+    monkeypatch.setattr(android_handler, "get_tailwind_location", lambda *args: "tailwind.js")
+    page_limit = 4 * ROW_SIZE
+
+    android_handler.create_html(
+        chats, str(seq_dir), maximum_size=page_limit, headline="Chat history with ??", max_workers=1
+    )
+    android_handler.create_html(
+        chats, str(par_dir), maximum_size=page_limit, headline="Chat history with ??", max_workers=2
+    )
+
+    seq_files = {p.name: p.read_bytes() for p in seq_dir.glob("*.html")}
+    par_files = {p.name: p.read_bytes() for p in par_dir.glob("*.html")}
+    assert len(seq_files) > 3
+    assert par_files == seq_files
+
+
+def test_create_html_invalid_headline_fails_fast(tmp_path, monkeypatch):
+    chats = _make_renderable_collection([("1@s.whatsapp.net", "Alpha", 2)])
+    monkeypatch.setattr(android_handler, "get_status_location", lambda *args: "")
+    monkeypatch.setattr(android_handler, "get_tailwind_location", lambda *args: "")
+
+    with pytest.raises(ValueError, match="Headline must contain"):
+        android_handler.create_html(chats, str(tmp_path / "out"), headline="No placeholder", max_workers=2)
+
+
+class _BrokenPoolFuture:
+    def result(self):
+        raise RuntimeError("worker boom")
+
+
+class _BrokenPoolExecutor:
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def submit(self, fn, *args, **kwargs):
+        return _BrokenPoolFuture()
+
+
+def test_parallel_create_html_propagates_worker_exception(tmp_path, monkeypatch):
+    chats = _make_renderable_collection([
+        ("1@s.whatsapp.net", "Alpha", 2),
+        ("2@s.whatsapp.net", "Beta", 3),
+    ])
+    monkeypatch.setattr(android_handler, "get_status_location", lambda *args: "")
+    monkeypatch.setattr(android_handler, "get_tailwind_location", lambda *args: "")
+    monkeypatch.setattr(android_handler, "ProcessPoolExecutor", _BrokenPoolExecutor)
+    monkeypatch.setattr(android_handler, "as_completed", lambda futures: futures)
+
+    with pytest.raises(RuntimeError, match="worker boom"):
+        android_handler.create_html(
+            chats, str(tmp_path / "out"), headline="Chat history with ??", max_workers=2
+        )

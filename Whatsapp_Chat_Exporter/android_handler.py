@@ -5,6 +5,7 @@ import re
 import sqlite3
 import os
 import shutil
+import multiprocessing
 from tqdm import tqdm
 from pathlib import Path
 from mimetypes import MimeTypes
@@ -13,6 +14,8 @@ from contextlib import closing
 from base64 import b64decode, b64encode
 from collections import defaultdict
 from functools import lru_cache
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from dataclasses import dataclass
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import MAX_SIZE, MEDIA_WITH_CAPTION, ROW_SIZE, JidType, Device, get_jid_map_sql
 from Whatsapp_Chat_Exporter.utility import rendering, get_file_name, setup_template, get_cond_for_empty
@@ -1620,6 +1623,81 @@ def polls(db, data, date_filter, chat_filter, empty_filter):
 
 # TODO: Marked for enhancement on multi-threaded processing
 
+# TODO: Move to a standalone module in the future
+_DEFAULT_MAX_HTML_WORKERS = 4
+_DEFAULT_RENDERING = rendering
+_DEFAULT_SETUP_TEMPLATE = setup_template
+_WORKER_TEMPLATE = None
+
+
+@dataclass(frozen=True)
+class _RenderTask:
+    contact: str
+    chat: ChatStore
+    safe_file_name: str
+    name: str
+    output_folder: str
+    w3css: str | Markup
+    tailwindcss: str | Markup
+    embed_css: bool
+    maximum_size: int | None
+    headline: str | None
+
+
+def _init_render_worker(template_path, no_avatar, experimental):
+    """Initialize the Jinja2 template once per worker process."""
+    global _WORKER_TEMPLATE
+    _WORKER_TEMPLATE = setup_template(template_path, no_avatar, experimental)
+
+
+def _render_chat_with_template(task: _RenderTask, template):
+    """Render a single chat (or its paginated pages) using the given template."""
+    if task.maximum_size is not None:
+        _generate_paginated_chat(
+            task.chat,
+            task.safe_file_name,
+            task.name,
+            task.contact,
+            task.output_folder,
+            template,
+            task.w3css,
+            task.tailwindcss,
+            task.embed_css,
+            task.maximum_size,
+            task.headline,
+        )
+    else:
+        _generate_single_chat(
+            task.chat,
+            task.safe_file_name,
+            task.name,
+            task.contact,
+            task.output_folder,
+            template,
+            task.w3css,
+            task.tailwindcss,
+            task.embed_css,
+            task.headline,
+        )
+
+
+def _render_chat_task(task: _RenderTask) -> str:
+    """Worker entrypoint for rendering a single chat task."""
+    _render_chat_with_template(task, _WORKER_TEMPLATE)
+    return task.safe_file_name
+
+
+def _resolve_worker_count(task_count: int, max_workers: int | None = None) -> int:
+    """Determine bounded worker count for parallel HTML rendering."""
+    if task_count <= 1:
+        return 1
+    cpu_count = os.cpu_count() or 1
+    if max_workers is None:
+        return min(cpu_count, task_count, _DEFAULT_MAX_HTML_WORKERS)
+    if max_workers <= 1:
+        return 1
+    return min(cpu_count, max_workers, task_count)
+
 
 def create_html(
     data,
@@ -1632,63 +1710,73 @@ def create_html(
     experimental=False,
     headline=None,
     embed_css=False,
+    max_workers: int | None = None,
 ):
     """Generate HTML chat files from data."""
-    template = setup_template(template, no_avatar, experimental)
+    # Fail fast here before workers write
+    if headline is not None and "??" not in headline:
+        raise ValueError("Headline must contain '??' to replace with name")
 
-    total_row_number = len(data)
-
-    # Create output directory if it doesn't exist
-    if not os.path.isdir(output_folder):
-        os.mkdir(output_folder)
+    # Create output directory (including parents) before workers write
+    os.makedirs(output_folder, exist_ok=True)
 
     w3css = get_status_location(output_folder, offline_static)
     tailwindcss = get_tailwind_location(output_folder, offline_static, embed_css)
     used_file_names = set()
+    tasks: list[_RenderTask] = []
 
-    with tqdm(total=total_row_number, desc="Generating HTML", unit="file", leave=False) as pbar:
-        for contact in data:
-            current_chat = data.get_chat(contact)
-            if len(current_chat) == 0:
-                # Skip empty chats
-                continue
+    for contact in data:
+        current_chat = data.get_chat(contact)
+        if len(current_chat) == 0:
+            # Skip empty chats
+            continue
 
-            safe_file_name, name = get_file_name(contact, current_chat)
-            safe_file_name = _get_unique_html_name(
-                safe_file_name, used_file_names)
+        safe_file_name, name = get_file_name(contact, current_chat)
+        safe_file_name = _get_unique_html_name(safe_file_name, used_file_names)
+        tasks.append(
+            _RenderTask(
+                contact=contact,
+                chat=current_chat,
+                safe_file_name=safe_file_name,
+                name=name,
+                output_folder=output_folder,
+                w3css=w3css,
+                tailwindcss=tailwindcss,
+                embed_css=embed_css,
+                maximum_size=maximum_size,
+                headline=headline,
+            )
+        )
 
-            if maximum_size is not None:
-                _generate_paginated_chat(
-                    current_chat,
-                    safe_file_name,
-                    name,
-                    contact,
-                    output_folder,
-                    template,
-                    w3css,
-                    tailwindcss,
-                    embed_css,
-                    maximum_size,
-                    headline
-                )
-            else:
-                _generate_single_chat(
-                    current_chat,
-                    safe_file_name,
-                    name,
-                    contact,
-                    output_folder,
-                    template,
-                    w3css,
-                    tailwindcss,
-                    embed_css,
-                    headline
-                )
+    # Dispatch largest chats first so heavy threads do not straggle at the end
+    tasks.sort(key=lambda task: len(task.chat), reverse=True)
+    worker_count = _resolve_worker_count(len(tasks), max_workers)
+    use_parallel = (
+        worker_count > 1
+        and rendering is _DEFAULT_RENDERING
+        and setup_template is _DEFAULT_SETUP_TEMPLATE
+    )
 
-            pbar.update(1)
+    with tqdm(total=len(tasks), desc="Generating HTML", unit="file", leave=False) as pbar:
+        if use_parallel:
+            with ProcessPoolExecutor(
+                max_workers=worker_count,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_init_render_worker,
+                initargs=(template, no_avatar, experimental),
+            ) as executor:
+                futures = [executor.submit(_render_chat_task, task) for task in tasks]
+                for future in as_completed(futures):
+                    future.result()
+                    pbar.update(1)
+        else:
+            compiled_template = setup_template(template, no_avatar, experimental)
+            for task in tasks:
+                _render_chat_with_template(task, compiled_template)
+                pbar.update(1)
         total_time = pbar.format_dict['elapsed']
     logging.info(
-        f"Generated {total_row_number} chats in {convert_time_unit(total_time)}")
+        f"Generated {len(tasks)} chats in {convert_time_unit(total_time)}")
 
     if maximum_size is None:
         warn_about_large_html_files(output_folder)

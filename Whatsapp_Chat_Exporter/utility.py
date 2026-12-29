@@ -1425,7 +1425,11 @@ def setup_template(template: str | None, no_avatar: bool, experimental: bool = F
         template_dir = os.path.dirname(template)
         template_file = os.path.basename(template)
     template_loader = jinja2.FileSystemLoader(searchpath=template_dir)
-    template_env = jinja2.Environment(loader=template_loader, autoescape=True)
+    template_env = jinja2.Environment(
+        loader=template_loader,
+        autoescape=True,
+        auto_reload=False,
+    )
     template_env.globals.update(
         determine_day=determine_day,
         no_avatar=no_avatar
