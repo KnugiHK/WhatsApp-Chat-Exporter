@@ -455,10 +455,9 @@ def _process_single_message(
     # Handle quoted messages
     if content["quoted"] is not None:
         message.reply = content["quoted"]
-        if content["quoted_data"] is not None and len(content["quoted_data"]) > 200:
-            message.quoted_data = content["quoted_data"][:201] + "..."
-        else:
-            message.quoted_data = content["quoted_data"]
+        q = content["quoted_data"]
+        message.quoted_data = q[:201] + "..." if q and len(q) > 200 else q
+
     else:
         message.reply = None
 
