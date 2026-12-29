@@ -6,6 +6,7 @@ import sqlite3
 import os
 import shutil
 import multiprocessing
+import stat
 from tqdm import tqdm
 from pathlib import Path
 from mimetypes import MimeTypes
@@ -1092,6 +1093,16 @@ def _get_media_cursor_new(cursor, filter_empty, filter_date, filter_chat):
     return cursor
 
 
+def _try_stat_file(path: str) -> os.stat_result | None:
+    """Return os.stat_result if path points to an existing regular file, else None."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st if stat.S_ISREG(st.st_mode) else None
+
+
+
 def _process_single_media(
         data, content, media_folder, mime, separate_media, created_dirs, 
         fix_dot_files=False, embed_exif=False, rename_media=False, timezone_offset=0,
@@ -1142,7 +1153,7 @@ def _process_single_media(
                 f.write(content["thumbnail"])
         message.thumb = _to_html_media_path(thumb_path, media_folder)
 
-    if file_path is not None and os.path.isfile(file_path):
+    if file_path is not None and (st := _try_stat_file(file_path)) is not None:
         # Set mime type
         if content["mime_type"] is None:
             message.mime = mime.guess_type(file_path)[0] or "application/octet-stream"
@@ -1191,7 +1202,7 @@ def _process_single_media(
         _, filename = os.path.split(final_path)
         _, ext = os.path.splitext(filename)
         message.file_name = title or filename
-        message.file_size = os.path.getsize(final_path)
+        message.file_size = os.path.getsize(final_path) if embed_exif else st.st_size
         message.file_type = ext.lstrip(".").upper() or None
         return True
     else:
