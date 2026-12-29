@@ -12,7 +12,6 @@ from pathlib import Path
 from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from functools import partial
-from dataclasses import dataclass
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import APPLE_TIME, OwnIdentity, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
@@ -21,7 +20,7 @@ from Whatsapp_Chat_Exporter.poll import decode_poll_from_receipt_blob, decode_pr
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
-_MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)")
+_MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)", re.ASCII)
 _ALLOWED_SUFFIXES = frozenset({"lid", "s.whatsapp.net"})
 
 
@@ -111,27 +110,32 @@ def _resolve_mentions(
     if data is None or not isinstance(text, str) or "@" not in text:
         return text
 
-    metadata_jids_by_user: dict[str, list[str]] = {}
-    if mentioned_jids:
-        for jid in mentioned_jids:
-            if not isinstance(jid, str):
-                continue
-            canonical = _normalize_mention_jid(jid)
-            if canonical is not None:
-                user = canonical.split("@", 1)[0]
-                metadata_jids_by_user.setdefault(user, []).append(canonical)
-
     identity = own_identity or OwnIdentity(set(), "You")
-    resolver = partial(_resolve_digits, data=data, own_identity=identity)
 
-    def _resolve_mention(digits):
+    if not mentioned_jids:
+        return _MENTION_RE.sub(
+            lambda m: _resolve_digits(m.group(1), data=data, own_identity=identity),
+            text,
+        )
+
+    metadata_jids_by_user: dict[str, list[str]] = {}
+    for jid in mentioned_jids:
+        if not isinstance(jid, str):
+            continue
+        canonical = _normalize_mention_jid(jid)
+        if canonical is not None:
+            user = canonical.split("@", 1)[0]
+            metadata_jids_by_user.setdefault(user, []).append(canonical)
+
+    def _resolve_match(match: re.Match[str]) -> str:
+        digits = match.group(1)
         for jid in metadata_jids_by_user.get(digits, ()):
             chat = data.get_chat(jid)
             if chat is not None and chat.name:
                 return "@" + chat.name
-        return resolver(digits)
+        return _resolve_digits(digits, data=data, own_identity=identity)
 
-    return _MENTION_RE.sub(lambda m: _resolve_mention(m.group(1)), text)
+    return _MENTION_RE.sub(_resolve_match, text)
 
 
 def contacts(db, data):
