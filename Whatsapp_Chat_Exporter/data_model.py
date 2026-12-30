@@ -303,7 +303,7 @@ class ChatStore:
 
     def get_last_message(self) -> Message:
         """Get the most recent message in the chat."""
-        return tuple(self._messages.values())[-1]
+        return next(reversed(self._messages.values()))
 
     def items(self):
         """Get message items pairs."""
