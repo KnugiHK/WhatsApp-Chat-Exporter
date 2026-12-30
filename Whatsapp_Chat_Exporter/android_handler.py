@@ -646,7 +646,7 @@ def _get_message_mentions(db, table_name, pn_jid_sql: OptionalSQL):
         with closing(db.cursor()) as c:
             c.execute(query)
             mentions_map: dict[object, list[dict[str, object]]] = defaultdict(list)
-            for msg_id, jid_raw, jid_user, pn_jid, display_name in c.fetchall():
+            for msg_id, jid_raw, jid_user, pn_jid, display_name in c:
                 mentions_map[msg_id].append({
                     "jid_raw": jid_raw,
                     "jid_user": jid_user,
@@ -1247,7 +1247,7 @@ def _determine_vcard_table(cursor, modern):
         "SELECT name FROM sqlite_master WHERE type='table' "
         "AND name IN ('message_vcard', 'messages_vcards')"
     )
-    existing = {row[0] for row in cursor.fetchall()}
+    existing = {row[0] for row in cursor}
 
     if not existing:
         raise ValueError("No vCard table found in the database.")

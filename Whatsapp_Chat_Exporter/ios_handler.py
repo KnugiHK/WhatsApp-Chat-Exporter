@@ -316,7 +316,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
     # Maps lookup_key -> (canonical_stanza_id, quoted_text, mentioned_jids)
     message_map = {}
 
-    for stanza_id, text, title, msg_type, metadata in cursor2.fetchall():
+    for stanza_id, text, title, msg_type, metadata in cursor2:
         # If deleted (type 14) or empty text, set text to None so it falls back to "Message deleted"
         clean_text = text.strip() if (msg_type != 14 and text and text.strip()) else None
         parent_mentions = parse_zmetadata(metadata).mentioned_jids
