@@ -467,14 +467,17 @@ def _system_message_text(content, sender, is_group_message, data):
 
 def process_message_data(message, content, is_group_message, data, message_map, *, own_identity=None):
     """Process and set message data from content row."""
+    message_type = content["ZMESSAGETYPE"]
+
     # Handle group sender info
     if is_group_message and content["ZISFROMME"] == 0:
         name = None
-        if content["ZMEMBERJID"] is not None:
-            if content["ZMEMBERJID"] in data:
-                name = data.get_chat(content["ZMEMBERJID"]).name
-            if "@" in content["ZMEMBERJID"]:
-                fallback = content["ZMEMBERJID"].split('@')[0]
+        member_jid = content["ZMEMBERJID"]
+        if member_jid is not None:
+            if member_jid in data:
+                name = data.get_chat(member_jid).name
+            if "@" in member_jid:
+                fallback = member_jid.split('@')[0]
             else:
                 fallback = None
         else:
@@ -484,7 +487,7 @@ def process_message_data(message, content, is_group_message, data, message_map, 
         message.sender = None
 
     # Handle system messages that are stored WITHOUT text
-    if content["ZMESSAGETYPE"] in {6, 10, 12, 59, 60}:
+    if message_type in {6, 10, 12, 59, 60}:
         system_text = _system_message_text(content, message.sender, is_group_message, data)
         if system_text is not None:
             message.data = system_text
@@ -492,7 +495,7 @@ def process_message_data(message, content, is_group_message, data, message_map, 
             return False
 
     # Handle system messages that are stored WITH text
-    if content["ZMESSAGETYPE"] == 6:
+    if message_type == 6:
         return process_metadata_message(message, content, is_group_message, data)
 
     raw_metadata = content["ZMETADATA"]
@@ -520,18 +523,17 @@ def process_message_data(message, content, is_group_message, data, message_map, 
             else "Message deleted"
         )
 
-
     # Skip poll vote update messages (type 66)
-    if content["ZMESSAGETYPE"] == 66:
+    if message_type == 66:
         return True  # Invalid, skip
 
     # Handle poll messages (type 46) - will be enriched by polls() later
-    if content["ZMESSAGETYPE"] == 46:
+    if message_type == 46:
         message.data = "\U0001f4ca Poll"
         return False  # Valid, populated later by polls()
 
     # Handle stickers
-    if content["ZMESSAGETYPE"] == 15:
+    if message_type == 15:
         message.sticker = True
 
     # Process message text
