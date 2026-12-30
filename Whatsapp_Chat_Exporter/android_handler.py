@@ -510,9 +510,12 @@ def _process_single_message(
         msg_mentions = _parse_mentioned_jids(content["mentioned_jids"])
         quoted_mentions = None
 
-    message.data = _resolve_mentions(message.data, data, lid_map, msg_mentions)
-    message.caption = _resolve_mentions(message.caption, data, lid_map, msg_mentions)
-    message.quoted_data = _resolve_mentions(message.quoted_data, data, lid_map, quoted_mentions)
+    if message.data and "@" in message.data:
+        message.data = _resolve_mentions(message.data, data, lid_map, msg_mentions)
+    if message.caption and "@" in message.caption:
+        message.caption = _resolve_mentions(message.caption, data, lid_map, msg_mentions)
+    if message.quoted_data and "@" in message.quoted_data:
+        message.quoted_data = _resolve_mentions(message.quoted_data, data, lid_map, quoted_mentions)
 
     current_chat.add_message(content["_id"], message)
 
