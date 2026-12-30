@@ -23,6 +23,7 @@ class Timing:
             self.tz = timezone.utc
         else:
             self.tz = timezone(timedelta(hours=timezone_offset))
+        self._minute_cache: dict[tuple[str, int], str] = {}
 
     def format_timestamp(self, timestamp: int | float | None, fmt: str) -> str | None:
         """
@@ -38,9 +39,18 @@ class Timing:
         if timestamp > 9_999_999_999:
             timestamp /= 1000
 
+        if fmt in ("%H:%M", "%Y/%m/%d %H:%M"):
+            minute_bucket = int(timestamp) // 60
+            cache_key = (fmt, minute_bucket)
+            if (cached := self._minute_cache.get(cache_key)) is not None:
+                return cached
+
         try:
             dt = datetime.fromtimestamp(timestamp, self.tz)
-            return dt.strftime(fmt)
+            formatted = dt.strftime(fmt)
+            if fmt in ("%H:%M", "%Y/%m/%d %H:%M"):
+                self._minute_cache[(fmt, minute_bucket)] = formatted
+            return formatted
         except (OverflowError, OSError, ValueError) as err:
             raise ValueError(f"Failed to format timestamp {timestamp!r}: {err}") from err
 
