@@ -1646,6 +1646,7 @@ def _is_phone_dash(char):
     return unicodedata.category(char) == "Pd"
 
 
+@lru_cache(maxsize=2048)
 def normalize_phone_label(label):
     """Reduce a phone-number label to a bare phone number.
 
