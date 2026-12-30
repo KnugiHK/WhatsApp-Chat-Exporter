@@ -75,8 +75,8 @@ class ChatCollection(MutableMapping):
     def __init__(self) -> None:
         """Initialize an empty chat collection."""
         self._chats: dict[str, ChatStore] = {}
-        self._system: dict[str, Any] = {}
-        self.set_system("master_lookup", {})
+        self._master_lookup: dict[str, str] = {}
+        self._system: dict[str, Any] = {"master_lookup": self._master_lookup}
 
     def __getitem__(self, key: str) -> ChatStore:
         """Get a chat by its ID. Required for dict-like access."""
@@ -110,12 +110,11 @@ class ChatCollection(MutableMapping):
         Returns:
             ChatStore | None: The chat if found, None otherwise
         """
-        if chat_id in self._chats:
-            return self._chats[chat_id]
-        elif chat_id in self.get_system("master_lookup"):
-            return self._chats[self.get_system("master_lookup")[chat_id]]
-        else:
-            return None
+        if (chat := self._chats.get(chat_id)) is not None:
+            return chat
+        if (resolved := self._master_lookup.get(chat_id)) is not None:
+            return self._chats.get(resolved)
+        return None
 
     def add_chat(self, chat_id: str, chat: ChatStore, alias: str | None = None) -> ChatStore:
         """
@@ -136,7 +135,7 @@ class ChatCollection(MutableMapping):
             raise ValueError(
                 "Chat ID already exists. Use get_chat to retrieve existing chat.")
         if alias:
-            self.get_system("master_lookup")[alias] = chat_id
+            self._master_lookup[alias] = chat_id
             chat.aliases.append(alias)
         self._chats[chat_id] = chat
         return self._chats[chat_id]
@@ -161,7 +160,7 @@ class ChatCollection(MutableMapping):
         """
         if chat_id not in self._chats:
             raise ValueError("Chat ID does not exist. Add chat first.")
-        self.get_system("master_lookup")[alias] = chat_id
+        self._master_lookup[alias] = chat_id
         return True
 
     def remove_alias(self, alias: str) -> bool:
@@ -172,10 +171,9 @@ class ChatCollection(MutableMapping):
             alias (str): The alias to remove
         """
 
-        if alias in self.get_system("master_lookup"):
-            self._chats[self.get_system("master_lookup")[
-                alias]].aliases.remove(alias)
-            del self.get_system("master_lookup")[alias]
+        if (chat_id := self._master_lookup.pop(alias, None)) is not None:
+            if (chat := self._chats.get(chat_id)) is not None and alias in chat.aliases:
+                chat.aliases.remove(alias)
             return True
         return False
 
@@ -220,6 +218,11 @@ class ChatCollection(MutableMapping):
             key (str): The key of the system value to set
             value (Any): The value to set
         """
+        if key == "master_lookup":
+            raise ValueError(
+                "master_lookup cannot be replaced via set_system; "
+                "use add_alias/remove_alias or mutate it in place."
+            )
         self._system[key] = value
 
 
