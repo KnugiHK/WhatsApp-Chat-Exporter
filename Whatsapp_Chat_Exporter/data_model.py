@@ -1,5 +1,5 @@
 from __future__ import annotations
-from datetime import datetime, tzinfo, timedelta
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 from collections.abc import MutableMapping
 from Whatsapp_Chat_Exporter.sanitizer import sanitize_except
@@ -17,8 +17,12 @@ class Timing:
         Args:
             timezone_offset (int | float | None): Hours offset from UTC. Defaults to None (auto-detect).
         """
-        self.tz = TimeZone(
-            timezone_offset) if timezone_offset is not None else None
+        if timezone_offset is None:
+            self.tz: timezone | None = None
+        elif timezone_offset == 0:
+            self.tz = timezone.utc
+        else:
+            self.tz = timezone(timedelta(hours=timezone_offset))
 
     def format_timestamp(self, timestamp: int | float | None, fmt: str) -> str | None:
         """
@@ -39,30 +43,6 @@ class Timing:
             return dt.strftime(fmt)
         except (OverflowError, OSError, ValueError) as err:
             raise ValueError(f"Failed to format timestamp {timestamp!r}: {err}") from err
-
-
-class TimeZone(tzinfo):
-    """
-    Custom timezone class with fixed offset.
-    """
-
-    def __init__(self, offset: int | float) -> None:
-        """
-        Initialize TimeZone object.
-
-        Args:
-            offset (int | float): Hours offset from UTC
-        """
-        self.offset = offset
-
-    def utcoffset(self, dt: datetime | None) -> timedelta:
-        """Get UTC offset."""
-        return timedelta(hours=self.offset)
-
-    def dst(self, dt: datetime | None) -> timedelta:
-        """Get DST offset (always 0)."""
-        return timedelta(0)
-
 
 _DEFAULT_TIMING = Timing(0)
 

@@ -5,8 +5,7 @@ Media timestamp utilities for embedding EXIF data and renaming files.
 import os
 import logging
 import shutil
-from datetime import datetime
-from Whatsapp_Chat_Exporter.data_model import TimeZone
+from datetime import datetime, timedelta, timezone
 
 logger = logging.getLogger(__name__)
 
@@ -22,10 +21,15 @@ except ImportError:
 def _safe_fromtimestamp(timestamp: float, timezone_offset: int) -> datetime:
     """Datetime for a timestamp, falling back to the Unix epoch when the value
     cannot be rendered (e.g. negative timestamps on Windows)."""
+    tz = (
+        timezone.utc
+        if timezone_offset == 0
+        else timezone(timedelta(hours=timezone_offset))
+    )
     try:
-        return datetime.fromtimestamp(timestamp, TimeZone(timezone_offset))
+        return datetime.fromtimestamp(timestamp, tz)
     except (OSError, OverflowError, ValueError):
-        return datetime.fromtimestamp(0, TimeZone(timezone_offset))
+        return datetime.fromtimestamp(0, tz)
 
 
 def format_timestamp_for_filename(timestamp: float, timezone_offset: int = 0) -> str:

@@ -1,18 +1,8 @@
 import os
 import time
 import pytest
-from Whatsapp_Chat_Exporter.data_model import Message, TimeZone, Timing
+from Whatsapp_Chat_Exporter.data_model import Message, Timing
 from datetime import timedelta
-
-
-class TestTimeZone:
-    def test_utcoffset(self):
-        tz = TimeZone(5.5)
-        assert tz.utcoffset(None) == timedelta(hours=5.5)
-
-    def test_dst(self):
-        tz = TimeZone(2)
-        assert tz.dst(None) == timedelta(0)
 
 
 class TestTiming:   
@@ -88,6 +78,28 @@ class TestTiming:
         with pytest.raises(ValueError, match="Failed to format timestamp"):
             t.format_timestamp(1e25, "%Y-%m-%d")
 
+    @pytest.mark.parametrize("offset, expected", [
+        (-12, "12:00"),
+        (5.75, "05:45"),
+        (14, "14:00"),
+    ])
+    def test_extreme_valid_offsets(self, offset, expected):
+        assert Timing(offset).format_timestamp(1672531200, "%H:%M") == expected
+
+    @pytest.mark.parametrize("invalid_offset", [-24, 24])
+    def test_out_of_range_offset_raises(self, invalid_offset):
+        with pytest.raises(ValueError):
+            Timing(invalid_offset)
+
+    def test_utcoffset(self):
+        t = Timing(5.5)
+        assert t.tz is not None
+        assert t.tz.utcoffset(None) == timedelta(hours=5.5)
+
+    def test_dst(self):
+        t = Timing(2)
+        assert t.tz is not None
+        assert t.tz.dst(None) is None
 
 @pytest.fixture
 def local_tz(monkeypatch):
