@@ -5,7 +5,8 @@ Media timestamp utilities for embedding EXIF data and renaming files.
 import os
 import logging
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+from Whatsapp_Chat_Exporter.data_model import Timing
 
 logger = logging.getLogger(__name__)
 
@@ -18,14 +19,10 @@ except ImportError:
     HAS_EXIF_SUPPORT = False
 
 
-def _safe_fromtimestamp(timestamp: float, timezone_offset: int) -> datetime:
+def _safe_fromtimestamp(timestamp: float, timezone_offset: int | None) -> datetime:
     """Datetime for a timestamp, falling back to the Unix epoch when the value
     cannot be rendered (e.g. negative timestamps on Windows)."""
-    tz = (
-        timezone.utc
-        if timezone_offset == 0
-        else timezone(timedelta(hours=timezone_offset))
-    )
+    tz = Timing(timezone_offset).tz
     try:
         return datetime.fromtimestamp(timestamp, tz)
     except (OSError, OverflowError, ValueError):

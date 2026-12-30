@@ -15,10 +15,12 @@ from types import SimpleNamespace
 from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, validate_args, setup_argument_parser
 
 import sys
+import time
 import pytest
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
+from Whatsapp_Chat_Exporter import __main__ as exporter_main
 from Whatsapp_Chat_Exporter import media_timestamp
 
 
@@ -1028,3 +1030,34 @@ def test_formatters_survive_the_windows_oserror():
                       SimpleNamespace(fromtimestamp=windows_fromtimestamp)):
         assert media_timestamp.format_timestamp_for_filename(-2064145.68, 0) == "1970-01-01_00-00-00"
         assert media_timestamp.format_timestamp_for_exif(-2064145.68, 0) == "1970:01:01 00:00:00"
+
+
+@pytest.mark.skipif(not hasattr(time, "tzset"), reason="TZ environment variable requires time.tzset")
+@pytest.mark.parametrize("options, winter, summer", [
+    ([], "2025-01-05 09:02:00", "2025-07-06 00:30:00"),
+    (["--time-offset", "0"], "2025-01-05 09:02:00", "2025-07-06 00:30:00"),
+    (["--time-offset", "5"], "2025-01-05 13:02:00", "2025-07-06 03:30:00"),
+    (["--time-offset", "-3"], "2025-01-05 05:02:00", "2025-07-05 19:30:00"),
+])
+def test_media_timestamps_use_the_same_zone_as_the_messages(tmp_path, monkeypatch, options, winter, summer):
+    """Without --time-offset (or with 0) both follow the local zone, including its daylight saving time."""
+    args = exporter_main.setup_argument_parser().parse_args(["-a", *options])
+    args.db = str(tmp_path / "msgstore.db")
+    Path(args.db).touch()
+    with patch.object(exporter_main, "android_handler") as handler:
+        exporter_main.process_messages(args, ChatCollection())
+    timing = handler.messages.call_args.args[3]
+    media_offset = handler.media.call_args.args[-1]
+
+    monkeypatch.setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
+    time.tzset()
+    try:
+        for timestamp, expected in ((1736064120, winter), (1751754600, summer)):
+            assert timing.format_timestamp(timestamp, "%Y-%m-%d %H:%M:%S") == expected
+            assert media_timestamp.format_timestamp_for_filename(timestamp, media_offset) \
+                == expected.replace(" ", "_").replace(":", "-")
+            assert media_timestamp.format_timestamp_for_exif(timestamp, media_offset) \
+                == expected.replace("-", ":")
+    finally:
+        monkeypatch.undo()
+        time.tzset()
