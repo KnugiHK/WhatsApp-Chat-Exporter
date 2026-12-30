@@ -167,30 +167,9 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
         filter_chat[1], False, ["ZWACHATSESSION.ZCONTACTJID", "ZMEMBERJID"], "ZGROUPINFO", "ios")
     date_filter = f'AND ZMESSAGEDATE {filter_date}' if filter_date is not None else ''
 
-    # Process contacts first
-    contact_query = f"""
-        SELECT count() 
-        FROM (SELECT DISTINCT ZCONTACTJID,
-            ZPARTNERNAME,
-            ZWAPROFILEPUSHNAME.ZPUSHNAME
-        FROM ZWACHATSESSION
-            INNER JOIN ZWAMESSAGE
-                ON ZWAMESSAGE.ZCHATSESSION = ZWACHATSESSION.Z_PK
-            LEFT JOIN ZWAPROFILEPUSHNAME
-                ON ZWACHATSESSION.ZCONTACTJID = ZWAPROFILEPUSHNAME.ZJID
-            LEFT JOIN ZWAGROUPMEMBER
-                    ON ZWAMESSAGE.ZGROUPMEMBER = ZWAGROUPMEMBER.Z_PK
-        WHERE 1=1
-            {chat_filter_include}
-            {chat_filter_exclude}
-        GROUP BY ZCONTACTJID);
-    """
-    c.execute(contact_query)
-    total_row_number = c.fetchone()[0]
-
     # Get distinct contacts
     contacts_query = f"""
-        SELECT DISTINCT ZCONTACTJID,
+        SELECT ZCONTACTJID,
             ZPARTNERNAME,
             ZWAPROFILEPUSHNAME.ZPUSHNAME
         FROM ZWACHATSESSION
@@ -199,13 +178,15 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
             LEFT JOIN ZWAPROFILEPUSHNAME
                 ON ZWACHATSESSION.ZCONTACTJID = ZWAPROFILEPUSHNAME.ZJID
             LEFT JOIN ZWAGROUPMEMBER
-                    ON ZWAMESSAGE.ZGROUPMEMBER = ZWAGROUPMEMBER.Z_PK
+                ON ZWAMESSAGE.ZGROUPMEMBER = ZWAGROUPMEMBER.Z_PK
         WHERE 1=1
             {chat_filter_include}
             {chat_filter_exclude}
         GROUP BY ZCONTACTJID;
     """
     c.execute(contacts_query)
+    contacts = c.fetchall()
+    total_row_number = len(contacts)
 
     # Process each contact
     with tqdm(total=total_row_number, desc="Processing contacts", unit="contact", leave=False) as pbar:
