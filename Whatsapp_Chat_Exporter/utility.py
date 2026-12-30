@@ -1460,11 +1460,13 @@ class OwnIdentity:
         self.own_name = self.own_name or "You"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ZMetadata:
     quoted_id: str | None = None
     mentioned_jids: tuple[str, ...] = ()
 
+
+_EMPTY_ZMETADATA = ZMetadata()
 
 
 def _jid_user(jid):

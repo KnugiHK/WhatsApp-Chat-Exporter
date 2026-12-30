@@ -8,7 +8,7 @@ with no external protobuf library dependency.
 
 import struct
 
-from Whatsapp_Chat_Exporter.utility import ZMetadata, normalize_mention_jid
+from Whatsapp_Chat_Exporter.utility import _EMPTY_ZMETADATA, ZMetadata, normalize_mention_jid
 
 
 def _decode_varint(data, pos):
@@ -210,7 +210,7 @@ def parse_zmetadata(
         ZMetadata: Parsed `quoted_id` and deduplicated `mentioned_jids` tuple.
     """
     if not metadata or not isinstance(metadata, (bytes, bytearray, memoryview)):
-        return ZMetadata()
+        return _EMPTY_ZMETADATA
 
     quoted_id = None
     mentioned_jids = []

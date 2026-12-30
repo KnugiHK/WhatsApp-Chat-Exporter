@@ -12,7 +12,7 @@ from pathlib import Path
 from mimetypes import MimeTypes
 from markupsafe import Markup, escape
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
-from Whatsapp_Chat_Exporter.utility import APPLE_TIME, OwnIdentity, get_chat_condition, Device, normalize_phone_label
+from Whatsapp_Chat_Exporter.utility import _EMPTY_ZMETADATA, APPLE_TIME, OwnIdentity, get_chat_condition, Device, normalize_phone_label
 from Whatsapp_Chat_Exporter.utility import bytes_to_readable, convert_time_unit, safe_name, _to_html_media_path
 from Whatsapp_Chat_Exporter.utility import log_missing_media, normalize_mention_jid
 from Whatsapp_Chat_Exporter.protobuf_decoder import decode_poll_from_receipt_blob, decode_protobuf_fields, parse_zmetadata
@@ -300,7 +300,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
     for stanza_id, text, title, msg_type, metadata in cursor2:
         # If deleted (type 14) or empty text, set text to None so it falls back to "Message deleted"
         clean_text = text.strip() if (msg_type != 14 and text and text.strip()) else None
-        parent_mentions = parse_zmetadata(metadata).mentioned_jids
+        parent_mentions = parse_zmetadata(metadata).mentioned_jids if metadata else ()
         entry = (stanza_id, clean_text, parent_mentions)
 
         # Map primary stanza_id
@@ -495,7 +495,8 @@ def process_message_data(message, content, is_group_message, data, message_map, 
     if content["ZMESSAGETYPE"] == 6:
         return process_metadata_message(message, content, is_group_message, data)
 
-    parsed_metadata = parse_zmetadata(content["ZMETADATA"])
+    raw_metadata = content["ZMETADATA"]
+    parsed_metadata = parse_zmetadata(raw_metadata) if raw_metadata else _EMPTY_ZMETADATA
 
     # Handle quoted replies
     if raw_key := parsed_metadata.quoted_id:
@@ -710,7 +711,8 @@ def process_media_item(
 
     # Add caption if available
     if content["ZTITLE"] is not None:
-        mentioned_jids = parse_zmetadata(content["ZMETADATA"]).mentioned_jids
+        raw_metadata = content["ZMETADATA"]
+        mentioned_jids = parse_zmetadata(raw_metadata).mentioned_jids if raw_metadata else ()
         message.caption = _resolve_mentions(
             content["ZTITLE"], data, own_identity, mentioned_jids
         )
