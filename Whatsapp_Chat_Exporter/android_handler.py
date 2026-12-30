@@ -382,18 +382,24 @@ def _get_messages_cursor_new(
     return cursor
 
 
-def _fetch_row_safely(cursor):
+def _fetch_row_safely(cursor, max_consecutive_errors=100):
     """Safely fetch a row from cursor, handling operational errors."""
+    consecutive_errors = 0
     while True:
         try:
             return cursor.fetchone()
         except sqlite3.OperationalError as e:
             # Not sure how often this might happen, but this check should reduce the overhead
             # if DEBUG flag is not set.
+            consecutive_errors += 1
             if logging.isEnabledFor(logging.DEBUG):
                 logging.debug(
                     f'Got sql error "{e}" in _fetch_row_safely ignoring row.\n')
-            continue
+            if consecutive_errors >= max_consecutive_errors:
+                logging.error(
+                    f"Aborting cursor iteration after {consecutive_errors} consecutive SQL errors: {e}"
+                )
+                raise
 
 
 def _process_single_message(
