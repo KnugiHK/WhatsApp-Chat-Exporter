@@ -64,6 +64,8 @@ class TimeZone(tzinfo):
         return timedelta(0)
 
 
+_DEFAULT_TIMING = Timing(0)
+
 class ChatCollection(MutableMapping):
     """
     A collection of chats that provides dictionary-like access with additional chat management methods.
@@ -357,7 +359,7 @@ class Message:
             key_id: int | str,
             received_timestamp: int | None = None,
             read_timestamp: int | None = None,
-            timezone_offset: Timing = Timing(0),
+            timezone_offset: Timing = _DEFAULT_TIMING,
             message_type: int | None = None
     ) -> None:
         """
