@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import call, patch
 from Crypto.Cipher import AES
 import pytest
@@ -7,7 +6,9 @@ from Whatsapp_Chat_Exporter.android_crypt import (
     CRYPT14_OFFSETS,
     InvalidFileFormatError,
     OffsetNotFoundError,
+    _attempt_fast_check,
     _decrypt_crypt14,
+    _is_valid_zlib_header,
 )
 
 import logging
@@ -66,51 +67,99 @@ def test_decrypt_crypt14_skips_none_and_succeeds_on_later_offset(mock_attempt):
     )
 
 
-@patch("concurrent.futures.ProcessPoolExecutor", ThreadPoolExecutor)
 @patch("Whatsapp_Chat_Exporter.android_crypt.CRYPT14_OFFSETS", MOCK_OFFSETS)
 @patch("Whatsapp_Chat_Exporter.android_crypt._attempt_decrypt_task")
-def test_decrypt_crypt14_falls_back_to_bruteforce_when_all_known_fail(mock_attempt):
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_fast_check")
+def test_decrypt_crypt14_falls_back_to_bruteforce_when_all_known_fail(mock_fast_check, mock_attempt):
     """
     When all known offsets return None, _decrypt_crypt14 should not return None
-    early; it must exhaust known offsets in order and proceed to brute-force.
+    early; it must exhaust known offsets in order and proceed to brute-force,
+    where a fast-check candidate triggers one full decryption attempt.
     """
     known_tuples = {(10, 26, 50), (20, 36, 60), (30, 46, 70)}
 
-    def side_effect(offset_tuple, database, main_key):
-        if offset_tuple in known_tuples:
-            return None
-        return EXPECTED_DECRYPTED
+    def fast_check_side_effect(offset_tuple, header_sample, main_key):
+        return None if offset_tuple in known_tuples else offset_tuple
 
-    mock_attempt.side_effect = side_effect
+    def attempt_side_effect(offset_tuple, database, main_key):
+        return None if offset_tuple in known_tuples else EXPECTED_DECRYPTED
 
-    result = _decrypt_crypt14(DUMMY_DB, DUMMY_KEY, max_worker=1)
+    mock_fast_check.side_effect = fast_check_side_effect
+    mock_attempt.side_effect = attempt_side_effect
+
+    result = _decrypt_crypt14(DUMMY_DB, DUMMY_KEY)
 
     assert result == EXPECTED_DECRYPTED
-    assert mock_attempt.call_count > len(MOCK_OFFSETS)
     assert mock_attempt.call_args_list[: len(MOCK_OFFSETS)] == [
         call((10, 26, 50), DUMMY_DB, DUMMY_KEY),
         call((20, 36, 60), DUMMY_DB, DUMMY_KEY),
         call((30, 46, 70), DUMMY_DB, DUMMY_KEY),
     ]
+    # Exactly one brute-force candidate was promoted to a full decryption
+    assert mock_attempt.call_count == len(MOCK_OFFSETS) + 1
 
 
-@patch("concurrent.futures.ProcessPoolExecutor", ThreadPoolExecutor)
 @patch("Whatsapp_Chat_Exporter.android_crypt.CRYPT14_OFFSETS", MOCK_OFFSETS)
 @patch("Whatsapp_Chat_Exporter.android_crypt._attempt_decrypt_task")
-def test_decrypt_crypt14_raises_offset_not_found_after_exhausting_all_options(mock_attempt):
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_fast_check")
+def test_decrypt_crypt14_skips_false_positive_fast_check_candidates(mock_fast_check, mock_attempt):
+    """
+    Regression test: _attempt_decrypt_task returns None (not an exception) when
+    full verification fails, so a fast-check candidate that turns out to be a
+    false positive must not cause _decrypt_crypt14 to return None.
+    """
+    known_tuples = {(10, 26, 50), (20, 36, 60), (30, 46, 70)}
+    # The first two brute-force candidates pass the fast check; the first
+    # full attempt is a false positive (returns None), the second succeeds
+    mock_fast_check.side_effect = [(0, 16, 16), (0, 16, 17)] + [None]
+    brute_force_results = [None, EXPECTED_DECRYPTED]
+
+    def attempt_side_effect(offset_tuple, database, main_key):
+        if offset_tuple in known_tuples:
+            return None
+        return brute_force_results.pop(0)
+
+    mock_attempt.side_effect = attempt_side_effect
+
+    result = _decrypt_crypt14(DUMMY_DB, DUMMY_KEY)
+
+    assert result == EXPECTED_DECRYPTED
+    assert mock_attempt.call_count == len(MOCK_OFFSETS) + 2
+
+
+@patch("Whatsapp_Chat_Exporter.android_crypt.CRYPT14_OFFSETS", MOCK_OFFSETS)
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_decrypt_task")
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_fast_check")
+def test_decrypt_crypt14_returns_offset_not_found_when_every_candidate_fails(mock_fast_check, mock_attempt):
+    """
+    Regression test: when every fast-check candidate fails full verification
+    (returning None), the outcome must be OffsetNotFoundError, never None.
+    """
+    mock_fast_check.return_value = (0, 16, 16)
+    mock_attempt.return_value = None
+
+    with pytest.raises(OffsetNotFoundError, match="Could not find the correct offsets"):
+        _decrypt_crypt14(DUMMY_DB, DUMMY_KEY)
+
+
+@patch("Whatsapp_Chat_Exporter.android_crypt.CRYPT14_OFFSETS", MOCK_OFFSETS)
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_decrypt_task")
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_fast_check")
+def test_decrypt_crypt14_raises_offset_not_found_after_exhausting_all_options(mock_fast_check, mock_attempt):
     """
     If both known offsets and brute-force attempts fail, the function should
     raise OffsetNotFoundError rather than returning None.
     """
+    mock_fast_check.return_value = None
     mock_attempt.return_value = None
 
     # Keep right at the 191-byte threshold so brute-force range stays small and fast
     min_valid_db = b"x" * 191
     with pytest.raises(OffsetNotFoundError, match="Could not find the correct offsets"):
-        _decrypt_crypt14(min_valid_db, DUMMY_KEY, max_worker=1)
+        _decrypt_crypt14(min_valid_db, DUMMY_KEY)
 
-    assert mock_attempt.call_count > len(MOCK_OFFSETS)
-    assert mock_attempt.call_args_list[: len(MOCK_OFFSETS)] == [
+    assert mock_attempt.call_count == len(MOCK_OFFSETS)
+    assert mock_attempt.call_args_list == [
         call((10, 26, 50), min_valid_db, DUMMY_KEY),
         call((20, 36, 60), min_valid_db, DUMMY_KEY),
         call((30, 46, 70), min_valid_db, DUMMY_KEY),
@@ -164,6 +213,63 @@ def test_decrypt_crypt14_end_to_end_with_non_first_known_offset():
     # Make plaintext varied enough so zlib-compressed size + header + 32-byte footer >= 191 bytes
     original_sqlite = b"SQLite format 3\x00" + bytes(range(256))
 
+    synthetic_crypt14 = _build_synthetic_crypt14(
+        plaintext=original_sqlite,
+        key=main_key,
+        iv_offset=iv_offset,
+        db_offset=db_offset,
+    )
+
+    decrypted = _decrypt_crypt14(synthetic_crypt14, main_key)
+
+    assert decrypted == original_sqlite
+
+
+def test_is_valid_zlib_header():
+    """The zlib header check accepts real headers and rejects everything else."""
+    real_header = zlib.compress(b"SQLite format 3\x00")[:2]
+    assert _is_valid_zlib_header(real_header)
+    assert _is_valid_zlib_header(b"\x78\x9c")
+
+    assert not _is_valid_zlib_header(b"")
+    assert not _is_valid_zlib_header(b"\x78")
+    assert not _is_valid_zlib_header(b"\x79\x01")  # wrong CMF
+    assert not _is_valid_zlib_header(b"\x78\x2a")  # checksum (FCHECK) fails
+
+
+def test_attempt_fast_check_accepts_only_matching_offset():
+    """
+    The fast check must pass for the offset that was actually used to encrypt
+    the sample and fail with a wrong key (no full decryption needed).
+    """
+    main_key = b"A" * 32
+    iv = bytes(range(16))
+    offset_tuple = (0, 16, 16)
+
+    # Two encrypted zlib header bytes placed where the fast check looks
+    cipher = AES.new(main_key, AES.MODE_GCM, iv)
+    encrypted_header = cipher.encrypt(zlib.compress(b"SQLite format 3\x00")[:2])
+    header_sample = bytearray(32)
+    header_sample[0:16] = iv
+    header_sample[16:18] = encrypted_header
+
+    assert _attempt_fast_check(offset_tuple, bytes(header_sample), main_key) == offset_tuple
+
+    wrong_key = b"B" * 32
+    assert _attempt_fast_check(offset_tuple, bytes(header_sample), wrong_key) is None
+
+
+def test_decrypt_crypt14_bruteforce_finds_unknown_offset():
+    """
+    End-to-end test of the brute-force path (no mocks): the payload sits at an
+    offset not listed in CRYPT14_OFFSETS, so only the fast-check loop can locate
+    it before the single full decryption runs.
+    """
+    main_key = b"A" * 32
+    iv_offset, db_offset = 30, 100
+    assert {"iv": iv_offset, "db": db_offset} not in CRYPT14_OFFSETS
+
+    original_sqlite = b"SQLite format 3\x00" + bytes(range(256))
     synthetic_crypt14 = _build_synthetic_crypt14(
         plaintext=original_sqlite,
         key=main_key,
