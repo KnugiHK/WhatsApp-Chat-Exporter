@@ -386,8 +386,7 @@ def _fetch_row_safely(cursor):
     """Safely fetch a row from cursor, handling operational errors."""
     while True:
         try:
-            content = cursor.fetchone()
-            return content
+            return cursor.fetchone()
         except sqlite3.OperationalError as e:
             # Not sure how often this might happen, but this check should reduce the overhead
             # if DEBUG flag is not set.

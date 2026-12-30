@@ -91,7 +91,7 @@ def contacts(db, data):
 
     c.execute(f"""SELECT {', '.join(columns)} FROM ZWAADDRESSBOOKCONTACT""")
     with tqdm(total=total_row_number, desc="Processing contacts", unit="contact", leave=False) as pbar:
-        while (content := c.fetchone()) is not None:
+        for content in c:
             zwhatsapp_id = content["ZWHATSAPPID"]
             if zwhatsapp_id is None:
                 pbar.update(1)
@@ -190,7 +190,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
 
     # Process each contact
     with tqdm(total=total_row_number, desc="Processing contacts", unit="contact", leave=False) as pbar:
-        while (content := c.fetchone()) is not None:
+        for content in contacts:
             contact_name = get_contact_name(content)
             contact_id = content["ZCONTACTJID"]
 
@@ -219,7 +219,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
     # Pre-load push names for JIDs not yet in data (especially @lid group members)
     c.execute(
         """SELECT ZJID, ZPUSHNAME FROM ZWAPROFILEPUSHNAME WHERE ZPUSHNAME IS NOT NULL""")
-    while (row := c.fetchone()) is not None:
+    for row in c:
         jid = row["ZJID"]
         if jid not in data:
             push_chat = ChatStore(Device.IOS)
@@ -314,7 +314,7 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
 
     # Process each message
     with tqdm(total=total_row_number, desc="Processing messages", unit="msg", leave=False) as pbar:
-        while (content := c.fetchone()) is not None:
+        for content in c:
             contact_id = content["ZCONTACTJID"]
             message_pk = content["Z_PK"]
             is_group_message = content["ZGROUPINFO"] is not None
@@ -687,7 +687,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     own_identity = data.get_system("own_identity")
     created_dirs = set()
     with tqdm(total=total_row_number, desc="Processing media", unit="media", leave=False) as pbar:
-        while (content := c.fetchone()) is not None:
+        for content in c:
             if not process_media_item(
                 content, data, media_folder, mime, separate_media, created_dirs, fix_dot_files,
                 embed_exif, rename_media, timezone_offset, own_identity=own_identity):
@@ -961,7 +961,7 @@ def calls(db, data, timezone_offset, filter_chat, filter_date):
     chat = ChatStore(Device.ANDROID, "WhatsApp Calls")
 
     with tqdm(total=total_row_number, desc="Processing calls", unit="call", leave=False) as pbar:
-        while (content := c.fetchone()) is not None:
+        for content in c:
             process_call_record(content, chat, data, timezone_offset)
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
@@ -1108,7 +1108,7 @@ def polls(db, data, filter_date, filter_chat, filter_empty):
     c.execute(poll_query)
 
     with tqdm(total=total_row_number, desc="Processing polls", unit="poll", leave=False) as pbar:
-        while (content := c.fetchone()) is not None:
+        for content in c:
             contact_id = content["ZCONTACTJID"]
             message_pk = content["ZMESSAGE"]
             receipt_blob = content["ZRECEIPTINFO"]
