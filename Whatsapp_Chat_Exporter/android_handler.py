@@ -131,18 +131,20 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
         else {}
     )
 
+    lid_map = data.get_system("lid_map")
     with tqdm(total=total_row_number, desc="Processing messages", unit="msg", leave=False) as pbar:
-        while (content := _fetch_row_safely(content_cursor)) is not None:
-            _process_single_message(
-                data,
-                content,
-                table_message,
-                timezone_offset,
-                lid_map=data.get_system("lid_map"),
-                mentions_map=message_mentions_map,
-                quoted_mentions_map=message_quoted_mentions_map
-            )
-            pbar.update(1)
+        while batch := _fetch_batch_safely(content_cursor):
+            for content in batch:
+                _process_single_message(
+                    data,
+                    content,
+                    table_message,
+                    timezone_offset,
+                    lid_map=lid_map,
+                    mentions_map=message_mentions_map,
+                    quoted_mentions_map=message_quoted_mentions_map
+                )
+            pbar.update(len(batch))
         total_time = pbar.format_dict['elapsed']
     _get_reactions(db, data)
     logging.info(
@@ -400,6 +402,18 @@ def _fetch_row_safely(cursor, max_consecutive_errors=100):
                     f"Aborting cursor iteration after {consecutive_errors} consecutive SQL errors: {e}"
                 )
                 raise
+
+
+def _fetch_batch_safely(cursor, batch_size=4096, max_consecutive_errors=100):
+    """Fetch a batch of rows from cursor, falling back to row-by-row on SQL errors."""
+    try:
+        return cursor.fetchmany(batch_size)
+    except sqlite3.OperationalError as e:
+        if logging.isEnabledFor(logging.DEBUG):
+            logging.debug(
+                f'Got sql error "{e}" in _fetch_batch_safely falling back to single row.\n')
+        row = _fetch_row_safely(cursor, max_consecutive_errors=max_consecutive_errors)
+        return [row] if row is not None else []
 
 
 def _process_single_message(
