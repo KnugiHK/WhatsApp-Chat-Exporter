@@ -294,67 +294,71 @@ def messages(db, data, media_folder, timezone_offset, filter_date, filter_chat, 
     """
     cursor2.execute(reply_query)
 
+    BATCH_SIZE = 4096
+
     # Maps lookup_key -> (canonical_stanza_id, quoted_text, mentioned_jids)
     message_map = {}
 
-    for stanza_id, text, title, msg_type, metadata in cursor2:
-        # If deleted (type 14) or empty text, set text to None so it falls back to "Message deleted"
-        clean_text = text.strip() if (msg_type != 14 and text and text.strip()) else None
-        parent_mentions = parse_zmetadata(metadata).mentioned_jids if metadata else ()
-        entry = (stanza_id, clean_text, parent_mentions)
+    while batch := cursor2.fetchmany(BATCH_SIZE):
+        for stanza_id, text, title, msg_type, metadata in batch:
+            # If deleted (type 14) or empty text, set text to None so it falls back to "Message deleted"
+            clean_text = text.strip() if (msg_type != 14 and text and text.strip()) else None
+            parent_mentions = parse_zmetadata(metadata).mentioned_jids if metadata else ()
+            entry = (stanza_id, clean_text, parent_mentions)
 
-        # Map primary stanza_id
-        message_map[stanza_id] = entry
+            # Map primary stanza_id
+            message_map[stanza_id] = entry
 
-        # Map secondary ZTITLE reference to the exact same canonical stanza_id and text
-        if title and title != stanza_id:
-            message_map[title] = entry
+            # Map secondary ZTITLE reference to the exact same canonical stanza_id and text
+            if title and title != stanza_id:
+                message_map[title] = entry
 
     own_identity = data.get_system("own_identity")
 
     # Process each message
     with tqdm(total=total_row_number, desc="Processing messages", unit="msg", leave=False) as pbar:
-        for content in c:
-            contact_id = content["ZCONTACTJID"]
-            message_pk = content["Z_PK"]
-            is_group_message = content["ZGROUPINFO"] is not None
+        while batch := c.fetchmany(BATCH_SIZE):
+            for content in batch:
+                contact_id = content["ZCONTACTJID"]
+                message_pk = content["Z_PK"]
+                is_group_message = content["ZGROUPINFO"] is not None
 
-            # Ensure chat exists
-            if contact_id not in data:
-                current_chat = data.add_chat(contact_id, ChatStore(Device.IOS))
-                process_contact_avatars(current_chat, media_folder, contact_id)
-            else:
-                current_chat = data.get_chat(contact_id)
+                # Ensure chat exists
+                if contact_id not in data:
+                    current_chat = data.add_chat(contact_id, ChatStore(Device.IOS))
+                    process_contact_avatars(current_chat, media_folder, contact_id)
+                else:
+                    current_chat = data.get_chat(contact_id)
 
-            # Create message object
-            ts = _message_timestamp(content["ZMESSAGEDATE"])
-            message = Message(
-                from_me=content["ZISFROMME"],
-                timestamp=ts,
-                time=ts,
-                key_id=content["ZSTANZAID"],
-                timezone_offset=timezone_offset,
-                message_type=content["ZMESSAGETYPE"],
-                received_timestamp=_received_timestamp(content["ZSENTDATE"]),
-                read_timestamp=None  # TODO: Add timestamp
-            )
+                # Create message object
+                ts = _message_timestamp(content["ZMESSAGEDATE"])
+                message = Message(
+                    from_me=content["ZISFROMME"],
+                    timestamp=ts,
+                    time=ts,
+                    key_id=content["ZSTANZAID"],
+                    timezone_offset=timezone_offset,
+                    message_type=content["ZMESSAGETYPE"],
+                    received_timestamp=_received_timestamp(content["ZSENTDATE"]),
+                    read_timestamp=None  # TODO: Add timestamp
+                )
 
-            # Process message data
-            invalid = process_message_data(
-                message,
-                content,
-                is_group_message,
-                data,
-                message_map,
-                own_identity=own_identity
-            )
-            message.edited = _is_edited(content["ZMESSAGETYPE"], content["ZPUSHNAME"])
+                # Process message data
+                invalid = process_message_data(
+                    message,
+                    content,
+                    is_group_message,
+                    data,
+                    message_map,
+                    own_identity=own_identity
+                )
+                message.edited = _is_edited(content["ZMESSAGETYPE"], content["ZPUSHNAME"])
 
-            # Add valid messages to chat
-            if not invalid:
-                current_chat.add_message(message_pk, message)
+                # Add valid messages to chat
+                if not invalid:
+                    current_chat.add_message(message_pk, message)
 
-            pbar.update(1)
+            pbar.update(len(batch))
         total_time = pbar.format_dict['elapsed']
     logging.info(
         f"Processed {total_row_number} messages in {convert_time_unit(total_time)}")
