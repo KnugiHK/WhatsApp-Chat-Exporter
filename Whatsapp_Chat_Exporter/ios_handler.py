@@ -824,6 +824,10 @@ def vcard(db, data, media_folder, filter_date, filter_chat, filter_empty):
     c.execute(vcard_query)
     contents = c.fetchall()
     total_row_number = len(contents)
+    if total_row_number == 0:
+        logging.info("No vCards found. Skipping...")
+        c.close()
+        return
     logging.info(
         f"Processing vCards...(0/{total_row_number})", extra={"clear": True})
 
