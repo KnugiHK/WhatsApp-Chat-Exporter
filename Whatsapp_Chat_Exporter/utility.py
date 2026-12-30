@@ -1579,16 +1579,6 @@ def get_from_id(msg: dict, chat_id: str) -> str:
     return f"user{chat_id}"
 
 
-def get_reply_id(data: dict, reply_key: int) -> int | None:
-    """Get the id of the message corresponding to the reply"""
-    if not reply_key:
-        return None
-    for msg_id, msg in data["messages"].items():
-        if msg["key_id"] == reply_key:
-            return msg_id
-    return None
-
-
 def telegram_json_format(jik: str, data: dict, timezone_offset) -> dict:
     """Convert the data to the Telegram export format"""
     timing = Timing(timezone_offset or None)
@@ -1597,6 +1587,11 @@ def telegram_json_format(jik: str, data: dict, timezone_offset) -> dict:
     except ValueError:
         # not a real chat: e.g. statusbroadcast
         chat_id = 0
+    reply_map = {
+        msg["key_id"]: msg_id
+        for msg_id, msg in data["messages"].items()
+        if msg["key_id"]
+    }
     json_obj = {
         "name": data["name"] if data["name"] else jik,
         "type": get_chat_type(jik),
@@ -1608,7 +1603,7 @@ def telegram_json_format(jik: str, data: dict, timezone_offset) -> dict:
             "date_unixtime": int(msg["timestamp"]),
             "from": get_from_string(msg, chat_id),
             "from_id": get_from_id(msg, chat_id),
-            "reply_to_message_id": get_reply_id(data, msg["reply"]),
+            "reply_to_message_id": reply_map.get(msg["reply"]) if msg["reply"] else None,
             "text": msg["data"],
             "text_entities": [
                 {
