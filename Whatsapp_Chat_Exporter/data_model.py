@@ -267,8 +267,6 @@ class ChatStore:
 
     def add_message(self, id: str, message: Message) -> None:
         """Add a message to the chat store."""
-        if not isinstance(message, Message):
-            raise TypeError("message must be a Message object")
         self._messages[id] = message
 
     def get_message(self, id: str) -> Message:
