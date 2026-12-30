@@ -51,7 +51,7 @@ def _download(url: str) -> bytes:
         return resp.read()
 
 
-def convert_time_unit(time_second: int) -> str:
+def convert_time_unit(time_second: int | float) -> str:
     """Converts a time duration in seconds to a human-readable string.
 
     Args:
@@ -62,10 +62,12 @@ def convert_time_unit(time_second: int) -> str:
     """
     if time_second < 1:
         return "less than a second"
-    if time_second == 1:
+
+    total_seconds = int(time_second)
+    if total_seconds == 1:
         return "a second"
 
-    days, rem = divmod(time_second, 86_400)
+    days, rem = divmod(total_seconds, 86_400)
     hours, rem = divmod(rem, 3_600)
     minutes, seconds = divmod(rem, 60)
 
