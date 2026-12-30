@@ -2,10 +2,7 @@ import hmac
 import io
 import logging
 import zlib
-import concurrent.futures
-from tqdm import tqdm
 from hashlib import sha256
-from functools import partial
 from Whatsapp_Chat_Exporter.utility import CRYPT14_OFFSETS, Crypt, DbType
 
 try:
@@ -90,7 +87,10 @@ def brute_force_offset(max_iv: int = 200, max_db: int = 200):
             - int: Start position of database
     """
     for iv in range(0, max_iv):
-        for db in range(0, max_db):
+        # The database payload always starts after the 16-byte IV, so any
+        # smaller db offset is guaranteed invalid; pruning them here cuts the
+        # search space by more than half
+        for db in range(iv + 16, max_db):
             yield iv, iv + 16, db
 
 
@@ -113,6 +113,7 @@ def _decrypt_database(db_ciphertext: bytes, main_key: bytes, iv: bytes) -> bytes
     if len(db_ciphertext) <= FOOTER_SIZE:
         raise ValueError("Input data too short to contain a valid GCM tag.")
 
+    db_ciphertext = memoryview(db_ciphertext)
     actual_ciphertext = db_ciphertext[:-FOOTER_SIZE]
     tag = db_ciphertext[-FOOTER_SIZE: -FOOTER_SIZE + 16]
 
@@ -145,13 +146,60 @@ def _decrypt_database(db_ciphertext: bytes, main_key: bytes, iv: bytes) -> bytes
     return db
 
 
-def _decrypt_crypt14(database: bytes, main_key: bytes, max_worker: int = 10) -> bytes:
-    """Decrypt a crypt14 database using multithreading for brute-force offset detection.
+def _is_valid_zlib_header(header: bytes) -> bool:
+    """Check whether the first two bytes look like a valid zlib stream header.
+
+    A zlib header is CMF followed by FLG, where CMF must be 0x78 for the
+    deflate defaults and (CMF << 8) + FLG must be divisible by 31.
+
+        Args:
+            header (bytes): The first two decrypted bytes.
+
+        Returns:
+            bool: True if the bytes form a plausible zlib header.
+    """
+    if len(header) < 2 or header[0] != 0x78:
+        return False
+    return ((header[0] << 8) + header[1]) % 31 == 0
+
+
+def _attempt_fast_check(offset_tuple, header_sample: bytes, main_key: bytes):
+    """Candidate filter for brute-force offset detection.
+
+    AES-GCM is CTR mode underneath, so the first two plaintext bytes can be
+    decrypted without touching the rest of the file. Only candidates whose
+    first two bytes form a valid zlib header (about 1 in 65536 false
+    positives) are worth a full O(N) decryption and tag verification.
+
+        Args:
+            offset_tuple (tuple): The (start_iv, end_iv, start_db) offsets.
+            header_sample (bytes): A small prefix of the database covering all
+                candidate IV and payload offsets.
+            main_key (bytes): The main decryption key.
+
+        Returns:
+            tuple | None: The offset tuple if it is a candidate, else None.
+    """
+    start_iv, end_iv, start_db = offset_tuple
+    iv = header_sample[start_iv:end_iv]
+    cipher = AES.new(main_key, AES.MODE_GCM, iv)
+
+    first_two = cipher.decrypt(header_sample[start_db:start_db + 2])
+    if _is_valid_zlib_header(first_two):
+        return offset_tuple
+    return None
+
+
+def _decrypt_crypt14(database: bytes, main_key: bytes) -> bytes:
+    """Decrypt a crypt14 database, brute-forcing the offsets if necessary.
+
+    The brute-force loop decrypts only the first two bytes per candidate in
+    O(1) time, which makes a single-threaded loop faster than any process
+    pool; full O(N) decryption runs only on fast-check candidates.
 
     Args:
         database (bytes): The encrypted database.
         main_key (bytes): The decryption key.
-        max_worker (int, optional): The maximum number of threads to use for brute force. Defaults to 10.
 
     Returns:
         bytes: The decrypted database.
@@ -183,45 +231,44 @@ def _decrypt_crypt14(database: bytes, main_key: bytes, max_worker: int = 10) -> 
             )
             return decrypted_db  # Successful decryption
 
-    logging.info(f"Common offsets failed. Will attempt to brute-force")
+    logging.info(f"Common offsets failed. Will attempt to brute-force...")
     offset_max = 200
-    workers = max_worker
-    check_offset = partial(_attempt_decrypt_task,
-                           database=database, main_key=main_key)
-    all_offsets = list(brute_force_offset(offset_max, offset_max))
-    executor = concurrent.futures.ProcessPoolExecutor(max_workers=workers)
+    # Small prefix covering every candidate IV and the first payload bytes
+    header_sample = database[:offset_max + 16]
     try:
-        with tqdm(total=len(all_offsets), desc="Brute-forcing offsets", unit="trial", leave=False) as pbar:
-            results = executor.map(check_offset, all_offsets, chunksize=8)
-            found = False
-            for offset_info, result in zip(all_offsets, results):
-                pbar.update(1)
-                if result:
-                    start_iv, _, start_db = offset_info
-                    # Clean shutdown on success
-                    executor.shutdown(wait=False, cancel_futures=True)
-                    found = True
-                    break
-        if found:
+        for offset_tuple in brute_force_offset(offset_max, offset_max):
+            try:
+                candidate = _attempt_fast_check(
+                    offset_tuple, header_sample, main_key)
+            except ValueError:
+                # Degenerate offset (e.g. an empty IV); same treatment as a
+                # failed full decryption in the original implementation
+                continue
+            if candidate is None:
+                continue
+            # Verify with a full decryption to rule out false-positive
+            try:
+                decrypted_db = _attempt_decrypt_task(
+                    offset_tuple, memoryview(database), main_key)
+            except (zlib.error, ValueError):
+                continue
+            if decrypted_db is None:
+                # This candidate failed the full verification
+                continue
             logging.info(
-                f"The offsets of your IV and database are {start_iv} and {start_db}, respectively."
+                f"The offsets of your IV and database are {offset_tuple[0]} and {offset_tuple[2]}, respectively."
             )
             logging.info(
                 f"To include your offsets in the exporter, please report it in the discussion thread on GitHub:"
             )
             logging.info(
                 f"https://github.com/KnugiHK/Whatsapp-Chat-Exporter/discussions/47")
-            return result
-
+            return decrypted_db
     except KeyboardInterrupt:
-        executor.shutdown(wait=False, cancel_futures=True)
         logging.info("")
         raise KeyboardInterrupt(
             f"Brute force interrupted by user (Ctrl+C). Shutting down gracefully..."
         )
-
-    finally:
-        executor.shutdown(wait=False)
 
     raise OffsetNotFoundError(
         "Could not find the correct offsets for decryption.")
