@@ -10,6 +10,7 @@ import glob
 import logging
 import sys
 import importlib.metadata
+from functools import partial
 from Whatsapp_Chat_Exporter import android_crypt, exported_handler, android_handler
 from Whatsapp_Chat_Exporter import ios_handler, ios_media_handler
 from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Timing
@@ -59,6 +60,8 @@ WTSEXPORTER_BANNER = f"""=======================================================
 
 # Third-party notices file bundled into Nuitka standalone binaries.
 LICENSES_FILENAME = "THIRD-PARTY-NOTICES.txt"
+
+_DECODE_UTF8_REPLACE = partial(bytes.decode, encoding="utf-8", errors="replace")
 
 # Media subdirectories to copy when --create-separated-media is enabled.
 # Unreferenced files in the original tree are ignored
@@ -676,8 +679,7 @@ def process_contacts(args, data: ChatCollection, wa_default: bool) -> None:
     if os.path.isfile(contact_db):
         with sqlite3.connect(contact_db) as db:
             db.row_factory = sqlite3.Row
-            db.text_factory = lambda b: b.decode(
-                encoding="utf-8", errors="replace")
+            db.text_factory = _DECODE_UTF8_REPLACE
             if args.android:
                 android_handler.contacts(db, data, args.enrich_from_vcards)
             else:
@@ -704,8 +706,7 @@ def process_messages(args, data: ChatCollection) -> None:
 
     with sqlite3.connect(msg_db) as db:
         db.row_factory = sqlite3.Row
-        db.text_factory = lambda b: b.decode(
-            encoding="utf-8", errors="replace")
+        db.text_factory = _DECODE_UTF8_REPLACE
 
         filter_chat = build_chat_filter(db, args)
 
@@ -768,8 +769,7 @@ def process_calls(args, db, data: ChatCollection, filter_chat, timing, filter_da
     elif args.ios and args.call_db_ios is not None:
         with sqlite3.connect(args.call_db_ios) as cdb:
             cdb.row_factory = sqlite3.Row
-            cdb.text_factory = lambda b: b.decode(
-                encoding="utf-8", errors="replace")
+            cdb.text_factory = _DECODE_UTF8_REPLACE
             ios_handler.calls(cdb, data, timing, filter_chat, filter_date)
 
 
