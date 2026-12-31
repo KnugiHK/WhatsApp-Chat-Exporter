@@ -44,6 +44,8 @@ Note that feature requests may be out of scope for the project, and if accepted,
 
 - **Follow PEP8.** Python code should follow PEP8 formatting and styling guidelines. Consider using automated tools like [autopep8](https://github.com/hhatto/autopep8) or [flake8](https://github.com/PyCQA/flake8) to ensure your code adheres to these standards.
 
+- **Avoid regex.** Prefer standard string methods over regular expressions unless regex is clearly justified by speed and maintainability, or the non-regex alternative would be overly complex.
+
 - **[Resolve any merge conflicts](https://help.github.com/en/github/collaborating-with-issues-and-pull-requests/resolving-a-merge-conflict-on-github)** that occur.
 
 - Use spaces, not tabs.
