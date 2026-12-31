@@ -359,6 +359,10 @@ def setup_argument_parser() -> ArgumentParser:
         help="Specify the maximum number of worker for bruteforce decryption."
     )
     misc_group.add_argument(
+        "--skip-common-offsets", dest="skip_common_offsets", default=False, action='store_true',
+        help="Skip common Crypt14 offsets and attempt brute-force offset detection directly"
+    )
+    misc_group.add_argument(
         "--licenses", dest="licenses", default=False, action='store_true',
         help="Print the bundled third-party license notices (Nuitka standalone binary only)"
     )
@@ -617,7 +621,8 @@ def decrypt_android_backup(args) -> int:
             args.showkey,
             DbType.CONTACT,
             keyfile_stream=keyfile_stream,
-            max_worker=args.max_bruteforce_worker
+            max_worker=args.max_bruteforce_worker,
+            skip_common_offsets=getattr(args, "skip_common_offsets", False),
         )
         if isinstance(key, io.IOBase):
             key.seek(0)
@@ -631,7 +636,8 @@ def decrypt_android_backup(args) -> int:
         args.showkey,
         DbType.MESSAGE,
         keyfile_stream=keyfile_stream,
-        max_worker=args.max_bruteforce_worker
+        max_worker=args.max_bruteforce_worker,
+        skip_common_offsets=getattr(args, "skip_common_offsets", False),
     )
 
     # Handle errors

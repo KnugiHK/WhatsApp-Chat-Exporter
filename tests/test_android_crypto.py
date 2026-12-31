@@ -14,7 +14,7 @@ from Whatsapp_Chat_Exporter.android_crypt import (
 import logging
 from types import SimpleNamespace
 import pytest
-from Whatsapp_Chat_Exporter.__main__ import decrypt_android_backup
+from Whatsapp_Chat_Exporter.__main__ import decrypt_android_backup, setup_argument_parser
 
 
 # Crypt14 decryption
@@ -347,3 +347,25 @@ def test_existing_key_file_is_used(tmp_path, monkeypatch):
     decrypt_android_backup(_args(tmp_path, str(key_file)))
 
     assert seen["key"] == b"key file content"
+
+
+def test_skip_common_offsets_cli_flag():
+    args = setup_argument_parser().parse_args(["--skip-common-offsets"])
+
+    assert args.skip_common_offsets is True
+
+
+@patch("Whatsapp_Chat_Exporter.android_crypt.CRYPT14_OFFSETS", MOCK_OFFSETS)
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_decrypt_task")
+@patch("Whatsapp_Chat_Exporter.android_crypt._attempt_fast_check")
+def test_decrypt_crypt14_skip_common_offsets(mock_fast_check, mock_attempt):
+    mock_fast_check.return_value = (0, 16, 16)
+    mock_attempt.return_value = EXPECTED_DECRYPTED
+
+    result = _decrypt_crypt14(DUMMY_DB, DUMMY_KEY, skip_common_offsets=True)
+
+    assert result == EXPECTED_DECRYPTED
+    assert all(
+        call_args.args[0] not in {(iv["iv"], iv["iv"] + 16, iv["db"]) for iv in MOCK_OFFSETS}
+        for call_args in mock_attempt.call_args_list
+    )

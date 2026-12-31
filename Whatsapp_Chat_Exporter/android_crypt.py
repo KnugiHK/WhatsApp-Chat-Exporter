@@ -190,7 +190,11 @@ def _attempt_fast_check(offset_tuple, header_sample: bytes, main_key: bytes):
     return None
 
 
-def _decrypt_crypt14(database: bytes, main_key: bytes) -> bytes:
+def _decrypt_crypt14(
+    database: bytes,
+    main_key: bytes,
+    skip_common_offsets: bool = False,
+) -> bytes:
     """Decrypt a crypt14 database, brute-forcing the offsets if necessary.
 
     The brute-force loop decrypts only the first two bytes per candidate in
@@ -200,6 +204,8 @@ def _decrypt_crypt14(database: bytes, main_key: bytes) -> bytes:
     Args:
         database (bytes): The encrypted database.
         main_key (bytes): The decryption key.
+        skip_common_offsets (bool): Skip known Crypt14 offsets and try
+            brute-force offset detection directly.
 
     Returns:
         bytes: The decrypted database.
@@ -212,26 +218,29 @@ def _decrypt_crypt14(database: bytes, main_key: bytes) -> bytes:
         raise InvalidFileFormatError(
             "The crypt14 file must be at least 191 bytes")
 
-    # Attempt known offsets first
-    for offsets in CRYPT14_OFFSETS:
-        iv = offsets["iv"]
-        db = offsets["db"]
-        try:
-            decrypted_db = _attempt_decrypt_task(
-                (iv, iv + 16, db), database, main_key)
-        except (zlib.error, ValueError):
-            continue
-        else:
-            if decrypted_db is None:
-                # This known offset did not work (_attempt_decrypt_task returns
-                # None on failure); try the next offset instead of returning None.
+    if skip_common_offsets:
+        logging.info("Skipping common offsets. Will attempt to brute-force...")
+    else:
+        # Attempt known offsets first
+        for offsets in CRYPT14_OFFSETS:
+            iv = offsets["iv"]
+            db = offsets["db"]
+            try:
+                decrypted_db = _attempt_decrypt_task(
+                    (iv, iv + 16, db), database, main_key)
+            except (zlib.error, ValueError):
                 continue
-            logging.debug(
-                f"Decryption successful with known offsets: IV {iv}, DB {db}"
-            )
-            return decrypted_db  # Successful decryption
+            else:
+                if decrypted_db is None:
+                    # This known offset did not work (_attempt_decrypt_task returns
+                    # None on failure); try the next offset instead of returning None.
+                    continue
+                logging.debug(
+                    f"Decryption successful with known offsets: IV {iv}, DB {db}"
+                )
+                return decrypted_db  # Successful decryption
 
-    logging.info(f"Common offsets failed. Will attempt to brute-force...")
+        logging.info(f"Common offsets failed. Will attempt to brute-force...")
     offset_max = 200
     # Small prefix covering every candidate IV and the first payload bytes
     header_sample = database[:offset_max + 16]
@@ -352,7 +361,8 @@ def decrypt_backup(
     *,
     dry_run: bool = False,
     keyfile_stream: bool = False,
-    max_worker: int = 10
+    max_worker: int = 10,
+    skip_common_offsets: bool = False,
 ) -> int:
     """
     Decrypt the WhatsApp backup database.
@@ -366,6 +376,8 @@ def decrypt_backup(
         db_type (DbType, optional): The type of database (MESSAGE or CONTACT). Defaults to DbType.MESSAGE.
         dry_run (bool, optional): Whether to perform a dry run. Defaults to False.
         keyfile_stream (bool, optional): Whether the key is a key stream. Defaults to False.
+        skip_common_offsets (bool, optional): Skip known Crypt14 offsets and
+            brute-force the offsets directly. Defaults to False.
 
     Returns:
         int: The status code of the decryption process (0 for success).
@@ -417,7 +429,7 @@ def decrypt_backup(
 
     try:
         if crypt == Crypt.CRYPT14:
-            db = _decrypt_crypt14(database, main_key)
+            db = _decrypt_crypt14(database, main_key, skip_common_offsets)
         elif crypt == Crypt.CRYPT12:
             db = _decrypt_crypt12(database, main_key)
         elif crypt == Crypt.CRYPT15:
