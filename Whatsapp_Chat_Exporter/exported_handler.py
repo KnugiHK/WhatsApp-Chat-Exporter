@@ -1,7 +1,6 @@
 #!/usr/bin/python3
 
 import os
-import re
 import logging
 from datetime import datetime
 from mimetypes import MimeTypes
@@ -10,10 +9,41 @@ from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import Device, convert_time_unit
 
 
-# iOS attachment marker, at the end of the message: "\u200e<attached: photo.jpg>".
-# The word follows the phone's language, and Chinese uses a full-width colon.
-# Without the left-to-right mark, the text was typed by someone.
-IOS_ATTACHMENT = re.compile(r"\u200e<[^<>:：]+[:：]([^<>/\\]+)>\s*$")
+def _parse_ios_attachment(content: str) -> tuple[str, str | None]:
+    """Extract (caption, filename) from an iOS attachment marker at the end of a message.
+
+    Matches markers like '\u200e<attached: photo.jpg>' or '\u200e<附件：photo.jpg>'.
+    Returns (content, None) if no valid attachment marker is present.
+    """
+    if "\u200e<" not in content:
+        return content, None
+
+    trimmed = content.rstrip()
+    if not trimmed.endswith(">"):
+        return content, None
+
+    marker_idx = trimmed.rfind("\u200e<")
+    inner = trimmed[marker_idx + 2 : -1]
+    if "<" in inner:
+        return content, None
+
+    ascii_colon = inner.find(":")
+    full_colon = inner.find("：")
+    if ascii_colon == -1:
+        sep_idx = full_colon
+    elif full_colon == -1:
+        sep_idx = ascii_colon
+    else:
+        sep_idx = ascii_colon if ascii_colon < full_colon else full_colon
+
+    if sep_idx <= 0:
+        return content, None
+
+    filename = inner[sep_idx + 1 :].strip()
+    if not filename or "/" in filename or "\\" in filename:
+        return content, None
+
+    return content[:marker_idx], filename
 
 
 def _normalize_spaces(text):
@@ -203,7 +233,7 @@ def process_new_message(dt, content, index, chat, you, file_path,
     is_metadata = ":" not in content
     if not is_metadata:
         name, message = content.split(":", 1)
-        if message.lstrip().startswith("\u200e") and not IOS_ATTACHMENT.search(message):
+        if message.lstrip().startswith("\u200e") and _parse_ios_attachment(message)[1] is None:
             content = message.strip()
             is_metadata = True
         if message.strip() == "":
@@ -248,9 +278,9 @@ def process_new_message(dt, content, index, chat, you, file_path,
 
 def process_message_content(msg, message, file_path):
     """Process and set the content of a message based on its type"""
-    ios_attachment = IOS_ATTACHMENT.search(message)
-    if ios_attachment:
-        process_ios_attachment(msg, ios_attachment, message, file_path)
+    caption, attached_file = _parse_ios_attachment(message)
+    if attached_file is not None:
+        process_ios_attachment(msg, caption, attached_file, file_path)
     elif "<Media omitted>" in message:
         msg.data = "The media is omitted in the chat"
         msg.mime = "media"
@@ -262,12 +292,12 @@ def process_message_content(msg, message, file_path):
         msg.data = message.replace("\r\n", "<br>").replace("\n", "<br>")
 
 
-def process_ios_attachment(msg, attachment, text, file_path):
+def process_ios_attachment(msg, caption, file_name, file_path):
     """Process an iOS attachment, where the caption comes before the marker"""
-    caption = text[:attachment.start()].replace("\u200e", "").strip()
+    caption = caption.replace("\u200e", "").strip()
+    process_attached_file(msg, file_name, file_path)
     if caption:
         msg.caption = caption
-    process_attached_file(msg, attachment.group(1).strip(), file_path)
 
 
 def process_attached_file(msg, file_name, file_path):
@@ -308,11 +338,11 @@ def process_message_continuation(line, index, chat, file_path):
     msg = chat.get_message(lookback)
 
     # Add the continuation line to the message
-    ios_attachment = IOS_ATTACHMENT.search(text)
-    if ios_attachment and not msg.media and not msg.meta:
+    caption_tail, attached_file = _parse_ios_attachment(text)
+    if attached_file is not None and not msg.media and not msg.meta:
         # The message so far is the start of a multi-line caption
-        text = msg.data.replace("<br>", "\n") + "\n" + text
-        process_ios_attachment(msg, IOS_ATTACHMENT.search(text), text, file_path)
+        full_caption = msg.data.replace("<br>", "\n") + "\n" + caption_tail
+        process_ios_attachment(msg, full_caption, attached_file, file_path)
     elif msg.media:
         msg.caption = text if msg.caption is None else f"{msg.caption}\n{text}"
     else:
