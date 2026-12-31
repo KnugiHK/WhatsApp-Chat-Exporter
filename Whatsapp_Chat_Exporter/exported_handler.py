@@ -377,9 +377,8 @@ def resolve_senders(chat, you):
 
 def prompt_for_group_member(senders):
     """Ask the user which of the senders in a group chat they are"""
-    print("\r\x1b[KThis is a group chat. Which sender are you?")
-    for number, name in enumerate(senders, 1):
-        print(f"{number}. {name}")
+    sender_list = "\n".join(f"{number}. {name}" for number, name in enumerate(senders, 1))
+    logging.info("This is a group chat. Which sender are you?\n%s", sender_list)
     while True:
         ans = input(f"Enter a number from 1 to {len(senders)}, or 0 if you are not listed: ").strip()
         if ans.isdecimal() and int(ans) <= len(senders):
