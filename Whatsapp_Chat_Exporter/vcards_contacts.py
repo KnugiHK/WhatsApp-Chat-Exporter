@@ -1,6 +1,5 @@
 import logging
 import quopri
-import re
 from typing import TypedDict
 from Whatsapp_Chat_Exporter.data_model import ChatStore
 from Whatsapp_Chat_Exporter.utility import Device
@@ -10,9 +9,19 @@ from Whatsapp_Chat_Exporter.utility import Device
 # or mobile numbers that really start with 0: Italy and Vatican City (39),
 # Ivory Coast (225), Burkina Faso (226), Benin (229), Congo (242),
 # San Marino (378), satellite phones (881) and Tajikistan (992).
-OPTIONAL_TRUNK_ZERO = re.compile(
-    r"^([^\d+]*(?:\+|00)[^\d+]*"
-    r"(?!39|225|226|229|242|378|881|992)[1-9]\d{0,2}[^\d+]*)\(\s*0\s*\)")
+_PREFIX_CHARS = frozenset("+0123456789")
+_BIDI_AND_SPACE = "\xa0\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
+_EXCLUDED_CODES = {39, 225, 226, 229, 242, 378, 881, 992}
+_NON_DIAL_CHARS = "".join(
+    chr(c) for c in range(128) if chr(c) not in _PREFIX_CHARS
+) + _BIDI_AND_SPACE
+_CLEAN_TABLE = str.maketrans("", "", _NON_DIAL_CHARS)
+_VALID_TRUNK_PREFIXES = frozenset(
+    f"{intl}{cc}"
+    for intl in ("+", "00")
+    for cc in range(1, 1000)
+    if cc not in _EXCLUDED_CODES
+)
 
 
 class ExportedContactNumbers(TypedDict):
@@ -281,11 +290,43 @@ def map_number_to_name(contacts, default_country_code: str):
     return mapping
 
 
-def normalize_number(number: str, country_code: str):
-    number = OPTIONAL_TRUNK_ZERO.sub(r"\1", number)
+def strip_optional_trunk_zero(number: str) -> str:
+    """Remove an optional `(0)` or `( 0 )` trunk zero after an international prefix."""
+    open_idx = number.find("(")
+    while open_idx != -1:
+        close_idx = number.find(")", open_idx + 1)
+        if close_idx == -1:
+            return number
 
+        inner = number[open_idx + 1 : close_idx].strip()
+        if inner == "0":
+            raw_prefix = number[:open_idx]
+            cleaned_prefix = raw_prefix.translate(_CLEAN_TABLE)
+            if not cleaned_prefix.isascii():
+                cleaned_prefix = "".join(c for c in cleaned_prefix if c in _PREFIX_CHARS)
+
+            if cleaned_prefix in _VALID_TRUNK_PREFIXES:
+                return raw_prefix + number[close_idx + 1 :]
+            return number
+
+        # Only scan past earlier parens if they hold non-dial text (e.g. "(work)")
+        # or wrap the international prefix itself (e.g. "(+44)" or "(0044)").
+        cleaned_inner = inner.translate(_CLEAN_TABLE)
+        if not cleaned_inner.isascii():
+            cleaned_inner = "".join(c for c in cleaned_inner if c in _PREFIX_CHARS)
+        if cleaned_inner and not cleaned_inner.startswith(("+", "00")):
+            return number
+
+        open_idx = number.find("(", close_idx + 1)
+
+    return number
+
+
+def normalize_number(number: str, country_code: str):
     # Clean the number
-    number = ''.join(c for c in number if c.isdigit() or c == "+")
+    number = strip_optional_trunk_zero(number).translate(_CLEAN_TABLE)
+    if not number.isascii():
+        number = "".join(c for c in number if c.isascii() and (c.isdigit() or c == "+"))
 
     # A number that starts with a + or 00 means it already have a country code
     for starting_char in ('+', "00"):
