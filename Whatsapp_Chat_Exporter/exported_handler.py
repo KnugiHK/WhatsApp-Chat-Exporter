@@ -1,12 +1,19 @@
 #!/usr/bin/python3
 
 import os
+import re
 import logging
 from datetime import datetime
 from mimetypes import MimeTypes
 from tqdm import tqdm
 from Whatsapp_Chat_Exporter.data_model import ChatStore, Message
 from Whatsapp_Chat_Exporter.utility import Device, convert_time_unit
+
+
+# iOS attachment marker, at the end of the message: "\u200e<attached: photo.jpg>".
+# The word follows the phone's language, and Chinese uses a full-width colon.
+# Without the left-to-right mark, the text was typed by someone.
+IOS_ATTACHMENT = re.compile(r"\u200e<[^<>:：]+[:：]([^<>/\\]+)>\s*$")
 
 
 def _normalize_spaces(text):
@@ -166,7 +173,7 @@ def process_line(line, index, chat, file_path, you, assume_first_as_me,
         )
     else:
         # This is a continuation of the previous message
-        process_message_continuation(line, index, chat)
+        process_message_continuation(line, index, chat, file_path)
 
     return you, user_identification_done, matched_ios_parser
 
@@ -196,7 +203,7 @@ def process_new_message(dt, content, index, chat, you, file_path,
     is_metadata = ":" not in content
     if not is_metadata:
         name, message = content.split(":", 1)
-        if message.lstrip().startswith("\u200e"):
+        if message.lstrip().startswith("\u200e") and not IOS_ATTACHMENT.search(message):
             content = message.strip()
             is_metadata = True
         if message.strip() == "":
@@ -241,24 +248,34 @@ def process_new_message(dt, content, index, chat, you, file_path,
 
 def process_message_content(msg, message, file_path):
     """Process and set the content of a message based on its type"""
-    if "<Media omitted>" in message:
+    ios_attachment = IOS_ATTACHMENT.search(message)
+    if ios_attachment:
+        process_ios_attachment(msg, ios_attachment, message, file_path)
+    elif "<Media omitted>" in message:
         msg.data = "The media is omitted in the chat"
         msg.mime = "media"
         msg.meta = True
     elif "(file attached)" in message:
-        process_attached_file(msg, message, file_path)
+        process_attached_file(msg, message.split("(file attached)")[0].strip(), file_path)
     else:
         message = message.removesuffix("\r\n").removesuffix("\n")
         msg.data = message.replace("\r\n", "<br>").replace("\n", "<br>")
 
 
-def process_attached_file(msg, message, file_path):
+def process_ios_attachment(msg, attachment, text, file_path):
+    """Process an iOS attachment, where the caption comes before the marker"""
+    caption = text[:attachment.start()].replace("\u200e", "").strip()
+    if caption:
+        msg.caption = caption
+    process_attached_file(msg, attachment.group(1).strip(), file_path)
+
+
+def process_attached_file(msg, file_name, file_path):
     """Process an attached file in a message"""
     mime = MimeTypes()
     msg.media = True
 
-    # Extract file path and check if it exists
-    file_name = message.split("(file attached)")[0].strip()
+    # Check if the file exists
     attached_file_path = os.path.join(os.path.dirname(file_path), file_name)
 
     if os.path.isfile(attached_file_path):
@@ -271,7 +288,7 @@ def process_attached_file(msg, message, file_path):
         msg.meta = True
 
 
-def process_message_continuation(line, index, chat):
+def process_message_continuation(line, index, chat, file_path):
     """Process a line that continues a previous message"""
     text = line.strip()
 
@@ -291,7 +308,12 @@ def process_message_continuation(line, index, chat):
     msg = chat.get_message(lookback)
 
     # Add the continuation line to the message
-    if msg.media:
+    ios_attachment = IOS_ATTACHMENT.search(text)
+    if ios_attachment and not msg.media and not msg.meta:
+        # The message so far is the start of a multi-line caption
+        text = msg.data.replace("<br>", "\n") + "\n" + text
+        process_ios_attachment(msg, IOS_ATTACHMENT.search(text), text, file_path)
+    elif msg.media:
         msg.caption = text if msg.caption is None else f"{msg.caption}\n{text}"
     else:
         msg.data += "<br>" + text
