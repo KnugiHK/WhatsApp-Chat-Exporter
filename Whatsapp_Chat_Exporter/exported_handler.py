@@ -172,6 +172,7 @@ def messages(path, data, assume_first_as_me=False, ios_timestamp_parsers=None):
                 )
                 pbar.update(1)
             total_time = pbar.format_dict['elapsed']
+    resolve_senders(chat, you)
     logging.info(
         f"Processed {total_row_number} messages & media in {convert_time_unit(total_time)}")
 
@@ -233,6 +234,9 @@ def process_new_message(dt, content, index, chat, you, file_path,
     is_metadata = ":" not in content
     if not is_metadata:
         name, message = content.split(":", 1)
+        if message.strip() and not message.startswith((" ", "\u200e")):
+            # The colon does not follow a name, e.g. it is part of a time
+            is_metadata = True
         if message.lstrip().startswith("\u200e") and _parse_ios_attachment(message)[1] is None:
             content = message.strip()
             is_metadata = True
@@ -268,6 +272,7 @@ def process_new_message(dt, content, index, chat, you, file_path,
 
         # Determine if this message is from the current user
         msg.from_me = (name == you)
+        msg.sender = name  # Only kept in a group chat, see resolve_senders
 
         # Process message content
         process_message_content(msg, message, file_path)
@@ -349,10 +354,48 @@ def process_message_continuation(line, index, chat, file_path):
         msg.data += "<br>" + text
 
 
+def resolve_senders(chat, you):
+    """
+    Show who sent each message if the chat is a group chat
+
+    With more than two senders, "you" cannot be inferred from who is not the
+    contact, so ask unless the first sender is already known to be the user.
+    """
+    messages = list(chat.values())
+    senders = list(dict.fromkeys(msg.sender for msg in messages if msg.sender is not None))
+    is_group = len(senders) > 2
+
+    if not is_group:
+        for msg in messages:
+            msg.sender = None
+        return
+
+    chat.name = None  # It is the name of one of the members
+    if you != senders[0]:
+        you = prompt_for_group_member(senders[1:])
+
+    for msg in messages:
+        if msg.sender is None:
+            continue
+        msg.from_me = msg.sender == you
+        if msg.from_me:
+            msg.sender = None
+
+
+def prompt_for_group_member(senders):
+    """Ask the user which of the senders in a group chat they are"""
+    sender_list = "\n".join(f"{number}. {name}" for number, name in enumerate(senders, 1))
+    logging.info("This is a group chat. Which sender are you?\n%s", sender_list)
+    while True:
+        ans = input(f"Enter a number from 1 to {len(senders)}, or 0 if you are not listed: ").strip()
+        if ans.isdecimal() and int(ans) <= len(senders):
+            return senders[int(ans) - 1] if int(ans) > 0 else None
+
+
 def prompt_for_user_identification(name):
     """Ask the user if the given name is their username"""
     while True:
-        ans = input(f"\nIs '{name}' you? (Y/N)").lower()
+        ans = input(f"\r\x1b[KIs '{name}' you? (Y/N)").lower()
         if ans == "y":
             return name
         elif ans == "n":

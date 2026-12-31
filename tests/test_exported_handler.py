@@ -709,6 +709,70 @@ def test_user_identification_prompt_no_infers_you_from_other_sender(tmp_path, mo
     assert messages[2].from_me is True
 
 
+GROUP_CHAT = (
+    '12/03/2024, 09:15 - Alice created group "Trip"\n'
+    "12/03/2024, 09:16 - Alice: Who books the hotel?\n"
+    "12/03/2024, 09:17 - Bob: I can\n"
+    "12/03/2024, 09:18 - Carol: Thanks\n"
+    "12/03/2024, 09:19 - Dave: I'll drive\n"
+    "12/03/2024, 09:20 - Bob: Booked\n"
+)
+
+
+@pytest.mark.parametrize("answers, expected", [
+    (["y"], [None, "Bob", "Carol", "Dave", "Bob"]),
+    (["n", "3"], ["Alice", "Bob", "Carol", None, "Bob"]),
+    (["n", "", "x", "4", "1"], ["Alice", None, "Carol", "Dave", None]),
+    (["n", "0"], ["Alice", "Bob", "Carol", "Dave", "Bob"]),
+])
+def test_group_chat_keeps_who_sent_each_message(tmp_path, monkeypatch, answers, expected):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(GROUP_CHAT, encoding="utf8")
+    remaining = iter(answers)
+    monkeypatch.setattr("builtins.input", lambda _: next(remaining))
+
+    chat = exported_handler.messages(str(chat_file), ChatCollection()).get_chat("ExportedChat")
+
+    notice, *messages = chat.values()
+    assert chat.name is None
+    assert notice.meta is True
+    assert notice.sender is None
+    assert [msg.sender for msg in messages] == expected
+    assert [msg.from_me for msg in messages] == [sender is None for sender in expected]
+    assert list(remaining) == []
+
+
+def test_group_chat_assume_first_as_me_does_not_ask(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(GROUP_CHAT, encoding="utf8")
+
+    chat = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    ).get_chat("ExportedChat")
+
+    assert [msg.sender for msg in chat.values()] == [None, None, "Bob", "Carol", "Dave", "Bob"]
+
+
+def test_system_message_with_a_time_is_not_a_sender(tmp_path):
+    chat_file = tmp_path / "chat.txt"
+    chat_file.write_text(
+        "12/03/2024, 09:16 - Alice: Hi\n"
+        "12/03/2024, 09:17 - Missed voice call at 09:17\n"
+        "12/03/2024, 09:18 - Bob: Hello\n",
+        encoding="utf8",
+    )
+
+    chat = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    ).get_chat("ExportedChat")
+
+    messages = list(chat.values())
+    assert chat.name == "Bob"
+    assert messages[1].meta is True
+    assert messages[1].data.strip() == "Missed voice call at 09:17"
+    assert [msg.sender for msg in messages] == [None, None, None]
+
+
 def test_prompt_for_user_identification_retries_until_valid(monkeypatch):
     answers = iter(["invalid", "", "Y"])
     monkeypatch.setattr("builtins.input", lambda _: next(answers))
