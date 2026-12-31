@@ -361,17 +361,24 @@ def resolve_senders(chat, you):
     With more than two senders, "you" cannot be inferred from who is not the
     contact, so ask unless the first sender is already known to be the user.
     """
-    senders = list(dict.fromkeys(msg.sender for msg in chat.values() if msg.sender is not None))
+    messages = list(chat.values())
+    senders = list(dict.fromkeys(msg.sender for msg in messages if msg.sender is not None))
     is_group = len(senders) > 2
-    if is_group:
-        chat.name = None  # It is the name of one of the members
-        if you != senders[0]:
-            you = prompt_for_group_member(senders[1:])
 
-    for msg in chat.values():
-        if is_group and msg.sender is not None:
-            msg.from_me = (msg.sender == you)
-        if not is_group or msg.from_me:
+    if not is_group:
+        for msg in messages:
+            msg.sender = None
+        return
+
+    chat.name = None  # It is the name of one of the members
+    if you != senders[0]:
+        you = prompt_for_group_member(senders[1:])
+
+    for msg in messages:
+        if msg.sender is None:
+            continue
+        msg.from_me = msg.sender == you
+        if msg.from_me:
             msg.sender = None
 
 
