@@ -540,6 +540,90 @@ def test_multiline_caption_keeps_every_line(tmp_path):
     assert messages[0].caption == "Sunset at the beach\n\nTaken yesterday"
 
 
+def _read_ios_chat(tmp_path, *lines):
+    chat_file = tmp_path / "_chat.txt"
+    chat_file.write_text("".join(f"{line}\n" for line in lines), encoding="utf8")
+    data = exported_handler.messages(
+        str(chat_file), ChatCollection(), assume_first_as_me=True
+    )
+    return list(data.get_chat("ExportedChat").values())
+
+
+@pytest.mark.parametrize("line, file_name", [
+    ("\u200e[30/5/2026, 9:51:50\u202fPM] Alice: \u200e<attached: 00000012-PHOTO.jpg>",
+     "00000012-PHOTO.jpg"),
+    ("\u200e[30/5/2026, 21:51:50] Alice: \u200e<anexado: 00000012-PHOTO.jpg>",
+     "00000012-PHOTO.jpg"),
+    ("\u200e[30/5/2026 下午9:51:50] Alice:\u200e<附件：00000012-PHOTO.jpg>",
+     "00000012-PHOTO.jpg"),
+    ("\u200e[30/5/2026, 21:51:50] Alice: \u200e<attached: 00000013-My holiday photo.jpg>",
+     "00000013-My holiday photo.jpg"),
+])
+def test_ios_attached_file(tmp_path, line, file_name):
+    attachment = tmp_path / file_name
+    attachment.write_bytes(b"fake image bytes")
+
+    message, = _read_ios_chat(tmp_path, line)
+
+    assert message.media is True
+    assert message.meta is False
+    assert message.from_me is True
+    assert message.data == str(attachment)
+    assert message.mime == "image/jpeg"
+    assert message.caption is None
+
+
+def test_ios_attached_file_missing(tmp_path):
+    message, = _read_ios_chat(
+        tmp_path,
+        "\u200e[30/5/2026, 21:51:50] Alice: Sunset \u200e<attached: 00000012-PHOTO.jpg>",
+    )
+
+    assert message.media is True
+    assert message.from_me is True
+    assert message.data == "The media is missing"
+    assert message.mime == "media"
+    assert message.meta is True
+    assert message.caption == "Sunset"
+
+
+@pytest.mark.parametrize("caption_lines, expected", [
+    (["Sunset at the beach"], "Sunset at the beach"),
+    (["Sunset at the beach", "", "Taken yesterday"],
+     "Sunset at the beach\n\nTaken yesterday"),
+    (["Report.pdf • \u200e2 pages"], "Report.pdf • 2 pages"),
+])
+def test_ios_attached_file_caption(tmp_path, caption_lines, expected):
+    attachment = tmp_path / "00000012-PHOTO.jpg"
+    attachment.write_bytes(b"fake image bytes")
+    caption = "\n".join(caption_lines)
+
+    messages = _read_ios_chat(
+        tmp_path,
+        f"\u200e[30/5/2026, 21:51:50] Alice: {caption} \u200e<attached: {attachment.name}>",
+        "[30/5/2026, 21:52:00] Bob: Nice",
+    )
+
+    assert len(messages) == 2
+    assert messages[0].media is True
+    assert messages[0].data == str(attachment)
+    assert messages[0].caption == expected
+    assert messages[1].data == " Nice"
+
+
+@pytest.mark.parametrize("text", [
+    "<attached: 00000012-PHOTO.jpg>",
+    "\u200e<attached: ../00000012-PHOTO.jpg>",
+    "\u200eimage omitted",
+    "Hello \u200e<This message was edited>",
+])
+def test_ios_other_text_is_not_an_attachment(tmp_path, text):
+    message, = _read_ios_chat(tmp_path, f"[30/5/2026, 21:51:50] Alice: {text}")
+
+    assert message.media is False
+    assert message.data.strip() == text
+
+
 def test_multiple_continuation_lines_append_with_br(tmp_path):
     chat_file = tmp_path / "chat.txt"
     chat_file.write_text(
