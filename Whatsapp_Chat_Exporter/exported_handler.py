@@ -377,7 +377,7 @@ def resolve_senders(chat, you):
 
 def prompt_for_group_member(senders):
     """Ask the user which of the senders in a group chat they are"""
-    print("\nThis is a group chat. Which sender are you?")
+    print("\r\x1b[KThis is a group chat. Which sender are you?")
     for number, name in enumerate(senders, 1):
         print(f"{number}. {name}")
     while True:
@@ -389,7 +389,7 @@ def prompt_for_group_member(senders):
 def prompt_for_user_identification(name):
     """Ask the user if the given name is their username"""
     while True:
-        ans = input(f"\nIs '{name}' you? (Y/N)").lower()
+        ans = input(f"\r\x1b[KIs '{name}' you? (Y/N)").lower()
         if ans == "y":
             return name
         elif ans == "n":
