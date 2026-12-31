@@ -413,6 +413,46 @@ def test_normalize_number():
     assert normalize_number('053(123)4567', '34') == '34531234567'
     assert normalize_number('0531-234-567', '58') == '58531234567'
 
+
+@pytest.mark.parametrize("number, expected", [
+    ("+44 (0)20 7946 0958", "442079460958"),
+    ("+44(0)20 7946 0958", "442079460958"),
+    ("0044 (0)20 7946 0958", "442079460958"),
+    ("(+44) (0)20 7946 0958", "442079460958"),
+    ("+49-(0)-151-23456789", "4915123456789"),
+    # The zero is part of the number for these country codes
+    ("+39 (0)6 1234 5678", "390612345678"),
+    ("+39 06 1234 5678", "390612345678"),
+    ("+225 (0)7 12 34 56 78", "2250712345678"),
+    ("+226 (0)1 23 45 67", "22601234567"),
+    ("+229 (0)1 95 12 34 56", "2290195123456"),
+    ("+242 (0)6 123 4567", "242061234567"),
+    ("+378 (0)549 886377", "3780549886377"),
+    ("+881 (0)12 345 678", "881012345678"),
+    ("+992 (0)1 234 5678", "992012345678"),
+    # Not a zero right after the country code
+    ("+55 (11) 91234-5678", "5511912345678"),
+    ("+44 20 (0)7946 0958", "4420079460958"),
+    ("020 (0)7946 0958", "4420079460958"),
+])
+def test_normalize_number_with_optional_trunk_zero(number, expected):
+    assert normalize_number(number, "44") == expected
+
+
+def test_enrich_finds_chat_of_number_with_optional_trunk_zero(tmp_path):
+    vcf = tmp_path / "contacts.vcf"
+    vcf.write_text("\n".join([
+        "BEGIN:VCARD", "VERSION:3.0", "FN:Jane", "TEL:+44 (0)20 7946 0958", "END:VCARD", "",
+    ]), encoding="utf-8")
+    chats = ChatCollection()
+    chats.add_chat("442079460958@s.whatsapp.net", ChatStore(Device.ANDROID))
+    contacts = ContactsFromVCards()
+    contacts.load_vcf_file(str(vcf), "44")
+    contacts.enrich_from_vcards(chats)
+    assert {jid: chat.name for jid, chat in chats.items()} == {
+        "442079460958@s.whatsapp.net": "Jane"}
+
+
 # vCard collisions
 
 # vCard collision and deduplication tests for both iOS and Android.

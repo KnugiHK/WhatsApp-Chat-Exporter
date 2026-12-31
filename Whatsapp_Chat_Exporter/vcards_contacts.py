@@ -1,8 +1,18 @@
 import logging
 import quopri
+import re
 from typing import TypedDict
 from Whatsapp_Chat_Exporter.data_model import ChatStore
 from Whatsapp_Chat_Exporter.utility import Device
+
+# "(0)" right after an international country code, as in "+44 (0)20 7946 0958".
+# That zero is only dialled within the country. The excluded codes have landline
+# or mobile numbers that really start with 0: Italy and Vatican City (39),
+# Ivory Coast (225), Burkina Faso (226), Benin (229), Congo (242),
+# San Marino (378), satellite phones (881) and Tajikistan (992).
+OPTIONAL_TRUNK_ZERO = re.compile(
+    r"^([^\d+]*(?:\+|00)[^\d+]*"
+    r"(?!39|225|226|229|242|378|881|992)[1-9]\d{0,2}[^\d+]*)\(\s*0\s*\)")
 
 
 class ExportedContactNumbers(TypedDict):
@@ -272,6 +282,8 @@ def map_number_to_name(contacts, default_country_code: str):
 
 
 def normalize_number(number: str, country_code: str):
+    number = OPTIONAL_TRUNK_ZERO.sub(r"\1", number)
+
     # Clean the number
     number = ''.join(c for c in number if c.isdigit() or c == "+")
 
