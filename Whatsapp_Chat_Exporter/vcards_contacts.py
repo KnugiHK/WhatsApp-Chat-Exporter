@@ -290,6 +290,13 @@ def map_number_to_name(contacts, default_country_code: str):
     return mapping
 
 
+def _keep_dial_chars(s: str) -> str:
+    cleaned = s.translate(_CLEAN_TABLE)
+    if not cleaned.isascii():
+        return "".join(c for c in cleaned if c in _PREFIX_CHARS)
+    return cleaned
+
+
 def strip_optional_trunk_zero(number: str) -> str:
     """Remove an optional `(0)` or `( 0 )` trunk zero after an international prefix."""
     open_idx = number.find("(")
@@ -301,9 +308,7 @@ def strip_optional_trunk_zero(number: str) -> str:
         inner = number[open_idx + 1 : close_idx].strip()
         if inner == "0":
             raw_prefix = number[:open_idx]
-            cleaned_prefix = raw_prefix.translate(_CLEAN_TABLE)
-            if not cleaned_prefix.isascii():
-                cleaned_prefix = "".join(c for c in cleaned_prefix if c in _PREFIX_CHARS)
+            cleaned_prefix = _keep_dial_chars(raw_prefix)
 
             if cleaned_prefix in _VALID_TRUNK_PREFIXES:
                 return raw_prefix + number[close_idx + 1 :]
@@ -311,9 +316,7 @@ def strip_optional_trunk_zero(number: str) -> str:
 
         # Only scan past earlier parens if they hold non-dial text (e.g. "(work)")
         # or wrap the international prefix itself (e.g. "(+44)" or "(0044)").
-        cleaned_inner = inner.translate(_CLEAN_TABLE)
-        if not cleaned_inner.isascii():
-            cleaned_inner = "".join(c for c in cleaned_inner if c in _PREFIX_CHARS)
+        cleaned_inner = _keep_dial_chars(inner)
         if cleaned_inner and not cleaned_inner.startswith(("+", "00")):
             return number
 
@@ -324,9 +327,7 @@ def strip_optional_trunk_zero(number: str) -> str:
 
 def normalize_number(number: str, country_code: str):
     # Clean the number
-    number = strip_optional_trunk_zero(number).translate(_CLEAN_TABLE)
-    if not number.isascii():
-        number = "".join(c for c in number if c.isascii() and (c.isdigit() or c == "+"))
+    number = _keep_dial_chars(strip_optional_trunk_zero(number))
 
     # A number that starts with a + or 00 means it already have a country code
     for starting_char in ('+', "00"):
