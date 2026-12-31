@@ -417,7 +417,7 @@ def decrypt_backup(
 
     try:
         if crypt == Crypt.CRYPT14:
-            db = _decrypt_crypt14(database, main_key, max_worker)
+            db = _decrypt_crypt14(database, main_key)
         elif crypt == Crypt.CRYPT12:
             db = _decrypt_crypt12(database, main_key)
         elif crypt == Crypt.CRYPT15:
