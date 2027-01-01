@@ -3,6 +3,7 @@ import os
 import secrets
 import shlex
 import sqlite3
+import struct
 import tempfile
 import string
 import argparse
@@ -17,6 +18,92 @@ from Crypto.Cipher import AES
 TAG_SIZE = 16
 BACK = 32  # 16-byte GCM tag + 16-byte trailing footer
 MAX_SCAN = 512
+
+
+def _decode_varint(data: bytes | memoryview, pos: int) -> tuple[int, int]:
+    result = 0
+    shift = 0
+    limit = len(data)
+    while pos < limit:
+        b = data[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if not (b & 0x80):
+            return result, pos
+        shift += 7
+        if shift > 70:
+            raise ValueError("Varint too long")
+    raise ValueError("Truncated varint")
+
+
+def _protobuf_candidates(
+    database: bytes,
+    max_scan: int,
+    probe_starts: tuple[int, ...] = (0, 1, 2, 4, 6, 8),
+) -> tuple[list[int], list[int]]:
+    """Derive IV and payload start candidates from protobuf wire spans (no seeds)."""
+    limit = min(len(database), max_scan)
+    view = memoryview(database)
+    iv_scored: list[tuple[int, int]] = []
+    db_scored: list[tuple[int, int]] = []
+
+    def walk(pos: int, end_pos: int, base: int, depth: int) -> None:
+        if depth > 6:
+            return
+        while pos < end_pos:
+            try:
+                tag, pos = _decode_varint(view, pos)
+                if pos > end_pos:
+                    break
+                field_num = tag >> 3
+                wire_type = tag & 0x7
+                if field_num == 0:
+                    break
+
+                if wire_type == 0:
+                    _, pos = _decode_varint(view, pos)
+                elif wire_type == 2:
+                    length, val_start = _decode_varint(view, pos)
+                    val_end = val_start + length
+                    if length < 0 or val_end > end_pos:
+                        break
+                    if length == 16:
+                        prio = (0 if field_num == 1 else 1) + depth
+                        iv_scored.append((prio, base + val_start))
+                    if length >= 32:
+                        db_scored.append((depth, base + val_start))
+                    if depth == 0:
+                        db_scored.append((10, base + val_end))
+                        db_scored.append((11, base + val_end + 1))
+                        db_scored.append((12, base + val_end + 2))
+                    if length >= 2:
+                        walk(val_start, val_end, base, depth + 1)
+                    pos = val_end
+                elif wire_type == 5:
+                    if pos + 4 > end_pos:
+                        break
+                    pos += 4
+                elif wire_type == 1:
+                    if pos + 8 > end_pos:
+                        break
+                    pos += 8
+                else:
+                    break
+            except ValueError:
+                break
+
+    for start in probe_starts:
+        if start < limit:
+            walk(start, limit, 0, 0)
+
+    def rank(items: list[tuple[int, int]], max_end: int) -> list[int]:
+        best: dict[int, int] = {}
+        for prio, off in items:
+            if 0 <= off < max_end and (off not in best or prio < best[off]):
+                best[off] = prio
+        return [off for off, _ in sorted(best.items(), key=lambda kv: (kv[1], kv[0]))]
+
+    return rank(iv_scored, len(database) - BACK), rank(db_scored, len(database) - BACK - TAG_SIZE)
 
 
 def _generate_hmac_of_hmac(key_stream: bytes) -> tuple[bytes, bytes]:
@@ -61,23 +148,16 @@ def _format_match(
     )
 
 
-def _find_crypt15_offsets(
+def _scan_candidate_pairs(
     database: bytes,
     main_key: bytes,
-    max_scan: int = MAX_SCAN,
+    iv_candidates: list[int],
+    db_candidates: list[int],
+    tag: bytes,
 ) -> tuple[int, int, bytes, bytes] | None:
-    tag = database[-BACK : -BACK + TAG_SIZE]
-    limit = min(max_scan, len(database) - BACK)
-
-    iv_candidates = list(dict.fromkeys([8, 7, *range(limit)]))
-    db_candidates = list(dict.fromkeys([135, database[0] + 1, database[0] + 2, *range(limit)]))
-    sample_end = min(len(database), max(iv_candidates + db_candidates) + 16)
+    max_cand = max(iv_candidates + db_candidates, default=0)
+    sample_end = min(len(database) - BACK, max_cand + 16)
     header_sample = database[:sample_end]
-
-    print(
-        f"[*] Scanning crypt15 offsets "
-        f"(IVs: {len(iv_candidates)}, payloads: {len(db_candidates)}, tag_back: {BACK})..."
-    )
 
     for i in iv_candidates:
         iv = database[i : i + 16]
@@ -104,6 +184,36 @@ def _find_crypt15_offsets(
                 return i, j, compressed, db
 
     return None
+
+
+def _find_crypt15_offsets(
+    database: bytes,
+    main_key: bytes,
+    max_scan: int = MAX_SCAN,
+) -> tuple[int, int, bytes, bytes] | None:
+    tag = database[-BACK : -BACK + TAG_SIZE]
+    limit = min(max_scan, len(database) - BACK)
+
+    # Protobuf-first candidate pass
+    proto_ivs, proto_dbs = _protobuf_candidates(database, limit)
+    if proto_ivs and proto_dbs:
+        print(
+            f"[*] Trying protobuf candidates first "
+            f"(IVs: {proto_ivs}, payloads: {proto_dbs})..."
+        )
+        match = _scan_candidate_pairs(database, main_key, proto_ivs, proto_dbs, tag)
+        if match is not None:
+            return match
+
+    # Fallback brute-force scan
+    iv_candidates = list(dict.fromkeys([8, 7, *range(limit)]))
+    db_candidates = list(dict.fromkeys([135, database[0] + 1, database[0] + 2, *range(limit)]))
+
+    print(
+        f"[*] Falling back to brute-force scan "
+        f"(IVs: {len(iv_candidates)}, payloads: {len(db_candidates)}, tag_back: {BACK})..."
+    )
+    return _scan_candidate_pairs(database, main_key, iv_candidates, db_candidates, tag)
 
 
 def _build_sqlite_payload() -> bytes:
