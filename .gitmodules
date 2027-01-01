@@ -1,0 +1,3 @@
+[submodule "vendor/lzfse-py"]
+	path = vendor/lzfse-py
+	url = https://github.com/KnugiHK/lzfse-py.git
