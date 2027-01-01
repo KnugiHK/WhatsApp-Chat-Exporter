@@ -6,6 +6,7 @@ import os
 import logging
 import shutil
 from datetime import datetime
+from enum import Enum
 from Whatsapp_Chat_Exporter.data_model import Timing
 
 logger = logging.getLogger(__name__)
@@ -19,6 +20,11 @@ except ImportError:
     HAS_EXIF_SUPPORT = False
 
 
+class TimestampFormat(str, Enum):
+    FILENAME = "%Y-%m-%d_%H-%M-%S"
+    EXIF = "%Y:%m:%d %H:%M:%S"
+
+
 def _safe_fromtimestamp(timestamp: float, timezone_offset: int | None) -> datetime:
     """Datetime for a timestamp, falling back to the Unix epoch when the value
     cannot be rendered (e.g. negative timestamps on Windows)."""
@@ -29,34 +35,24 @@ def _safe_fromtimestamp(timestamp: float, timezone_offset: int | None) -> dateti
         return datetime.fromtimestamp(0, tz)
 
 
-def format_timestamp_for_filename(timestamp: float, timezone_offset: int = 0) -> str:
+def format_timestamp(
+    timestamp: float,
+    timezone_offset: int = 0,
+    fmt: TimestampFormat = TimestampFormat.FILENAME,
+) -> str:
     """
-    Format a Unix timestamp for use in filenames.
+    Format a Unix timestamp for filenames or EXIF DateTime fields.
 
     Args:
         timestamp: Unix timestamp (seconds)
         timezone_offset: Hours offset from UTC
+        fmt: Target format (TimestampFormat.FILENAME or TimestampFormat.EXIF)
 
     Returns:
-        Formatted string: YYYY-MM-DD_HH-MM-SS
+        Formatted timestamp string.
     """
     dt = _safe_fromtimestamp(timestamp, timezone_offset)
-    return dt.strftime("%Y-%m-%d_%H-%M-%S")
-
-
-def format_timestamp_for_exif(timestamp: float, timezone_offset: int = 0) -> str:
-    """
-    Format a Unix timestamp for EXIF DateTime fields.
-
-    Args:
-        timestamp: Unix timestamp (seconds)
-        timezone_offset: Hours offset from UTC
-
-    Returns:
-        Formatted string: YYYY:MM:DD HH:MM:SS (EXIF format)
-    """
-    dt = _safe_fromtimestamp(timestamp, timezone_offset)
-    return dt.strftime("%Y:%m:%d %H:%M:%S")
+    return dt.strftime(fmt.value)
 
 
 def generate_timestamped_filename(
@@ -77,7 +73,11 @@ def generate_timestamped_filename(
     """
     directory = os.path.dirname(original_path)
     original_name = os.path.basename(original_path)
-    timestamp_prefix = format_timestamp_for_filename(timestamp, timezone_offset)
+    timestamp_prefix = format_timestamp(
+        timestamp,
+        timezone_offset,
+        TimestampFormat.FILENAME
+    )
     new_name = f"{timestamp_prefix}_{original_name}"
     return os.path.join(directory, new_name)
 
@@ -109,7 +109,7 @@ def embed_exif_timestamp(
         return False
 
     try:
-        exif_datetime = format_timestamp_for_exif(timestamp, timezone_offset)
+        exif_datetime = format_timestamp(timestamp, timezone_offset, TimestampFormat.EXIF)
         exif_datetime_bytes = exif_datetime.encode('utf-8')
 
         # Try to load existing EXIF data

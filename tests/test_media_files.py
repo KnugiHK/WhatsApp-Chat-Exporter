@@ -1007,13 +1007,13 @@ def test_valid_timestamp_renames_the_file(tmp_path):
     assert final == str(tmp_path / "2024-01-01_00-00-00_IMG-1.jpg")
 
 
-@pytest.mark.parametrize("formatter, expected", [
-    (media_timestamp.format_timestamp_for_filename, "1970-01-01_00-00-00"),
-    (media_timestamp.format_timestamp_for_exif, "1970:01:01 00:00:00"),
+@pytest.mark.parametrize("fmt, expected", [
+    (media_timestamp.TimestampFormat.FILENAME, "1970-01-01_00-00-00"),
+    (media_timestamp.TimestampFormat.EXIF, "1970:01:01 00:00:00"),
 ])
-def test_formatters_fall_back_to_the_epoch_for_out_of_range_values(formatter, expected):
+def test_formatters_fall_back_to_the_epoch_for_out_of_range_values(fmt, expected):
     # Millisecond-scale values are out of fromtimestamp's range on every platform.
-    assert formatter(1672531200000, 0) == expected
+    assert media_timestamp.format_timestamp(1672531200000, 0, fmt) == expected
 
 
 def test_formatters_render_pre_epoch_timestamps_on_posix():
@@ -1021,15 +1021,23 @@ def test_formatters_render_pre_epoch_timestamps_on_posix():
     # raises OSError 22, which the next test covers through the epoch fallback.
     if sys.platform == "win32":
         pytest.skip("Windows raises OSError 22 for negative timestamps")
-    assert media_timestamp.format_timestamp_for_filename(-2064145.68, 0) == "1969-12-08_02-37-34"
-    assert media_timestamp.format_timestamp_for_exif(-2064145.68, 0) == "1969:12:08 02:37:34"
+    assert media_timestamp.format_timestamp(
+        -2064145.68, 0, media_timestamp.TimestampFormat.FILENAME
+    ) == "1969-12-08_02-37-34"
+    assert media_timestamp.format_timestamp(
+        -2064145.68, 0, media_timestamp.TimestampFormat.EXIF
+    ) == "1969:12:08 02:37:34"
 
 
 def test_formatters_survive_the_windows_oserror():
     with patch.object(media_timestamp, "datetime",
                       SimpleNamespace(fromtimestamp=windows_fromtimestamp)):
-        assert media_timestamp.format_timestamp_for_filename(-2064145.68, 0) == "1970-01-01_00-00-00"
-        assert media_timestamp.format_timestamp_for_exif(-2064145.68, 0) == "1970:01:01 00:00:00"
+        assert media_timestamp.format_timestamp(
+            -2064145.68, 0, media_timestamp.TimestampFormat.FILENAME
+        ) == "1970-01-01_00-00-00"
+        assert media_timestamp.format_timestamp(
+            -2064145.68, 0, media_timestamp.TimestampFormat.EXIF
+        ) == "1970:01:01 00:00:00"
 
 
 @pytest.mark.skipif(not hasattr(time, "tzset"), reason="TZ environment variable requires time.tzset")
@@ -1054,10 +1062,12 @@ def test_media_timestamps_use_the_same_zone_as_the_messages(tmp_path, monkeypatc
     try:
         for timestamp, expected in ((1736064120, winter), (1751754600, summer)):
             assert timing.format_timestamp(timestamp, "%Y-%m-%d %H:%M:%S") == expected
-            assert media_timestamp.format_timestamp_for_filename(timestamp, media_offset) \
-                == expected.replace(" ", "_").replace(":", "-")
-            assert media_timestamp.format_timestamp_for_exif(timestamp, media_offset) \
-                == expected.replace("-", ":")
+            assert media_timestamp.format_timestamp(
+                timestamp, media_offset, media_timestamp.TimestampFormat.FILENAME
+            ) == expected.replace(" ", "_").replace(":", "-")
+            assert media_timestamp.format_timestamp(
+                timestamp, media_offset, media_timestamp.TimestampFormat.EXIF
+            ) == expected.replace("-", ":")
     finally:
         monkeypatch.undo()
         time.tzset()
