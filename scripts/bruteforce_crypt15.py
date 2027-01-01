@@ -1,8 +1,12 @@
 import hmac
+import os
+import string
+import argparse
+import javaobj
 import sys
 import zlib
+from getpass import getpass
 from hashlib import sha256
-import javaobj
 from Crypto.Cipher import AES
 
 TAG_SIZE = 16
@@ -93,10 +97,57 @@ def _find_crypt15_offsets(database: bytes, main_key: bytes) -> tuple[int, int, b
     return None
 
 
-def main() -> int:
-    with open("encrypted_backup.key", "rb") as key_file:
-        main_key, _ = _extract_encrypted_key(key_file.read())
-    with open("wa.db.crypt15", "rb") as db_file:
+def _parse_args(parser: argparse.ArgumentParser, argv: list[str] | None = None) -> argparse.Namespace:
+    parser.add_argument(
+        "-b",
+        "--backup",
+        dest="backup",
+        default=None,
+        help="Path to crypt15 backup file (default: wa.db.crypt15)",
+    )
+    parser.add_argument(
+        "-k",
+        "--key",
+        dest="key",
+        default=None,
+        nargs="?",
+        help="Path to key file or 64-digit hex key (default: encrypted_backup.key)",
+    )
+    args = parser.parse_args(argv)
+
+    if args.backup is None:
+        args.backup = "wa.db.crypt15"
+    if args.key is None and args.backup.endswith("crypt15") and os.path.isfile("encrypted_backup.key"):
+        args.key = "encrypted_backup.key"
+    elif args.key is None and args.backup.endswith("crypt15"):
+        args.key = getpass("Enter your encryption key: ")
+    elif args.key is None:
+        args.key = "encrypted_backup.key"
+
+    return args
+
+
+def _load_main_key(key_arg: str) -> bytes:
+    hex_key = key_arg.replace(" ", "")
+    if os.path.isfile(key_arg):
+        with open(key_arg, "rb") as key_file:
+            main_key, _ = _extract_encrypted_key(key_file.read())
+        return main_key
+    if len(hex_key) == 64 and all(char in string.hexdigits for char in hex_key):
+        return bytes.fromhex(hex_key)
+    raise ValueError("Key must be an existing key file or a 64-digit hex key.")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Brute-force WhatsApp crypt15 offsets.")
+    args = _parse_args(parser, argv)
+
+    try:
+        main_key = _load_main_key(args.key)
+    except ValueError as exc:
+        parser.error(str(exc))
+
+    with open(args.backup, "rb") as db_file:
         database = db_file.read()
 
     if len(database) < BACK + TAG_SIZE:
