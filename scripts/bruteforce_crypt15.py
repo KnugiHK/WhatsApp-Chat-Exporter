@@ -282,6 +282,25 @@ def _generate_fixture(output_path: str, max_offset: int = 1024) -> tuple[str, in
     return main_key.hex(), iv_offset, payload_offset
 
 
+def _resolve_output_path(backup_path: str, output_arg: str) -> Path:
+    if output_arg == "":
+        name = Path(backup_path).name
+        if name.endswith(".crypt15"):
+            name = name[: -len(".crypt15")]
+        return Path.cwd() / name
+    if output_arg.endswith(("/", "\\")):
+        raise ValueError("-o/--output must be a file path, not a directory.")
+    out_path = Path(output_arg)
+    if out_path.is_dir():
+        raise ValueError("-o/--output must be a file path, not a directory.")
+    if out_path == Path("."):
+        name = Path(backup_path).name
+        if name.endswith(".crypt15"):
+            name = name[: -len(".crypt15")]
+        return Path.cwd() / name
+    return out_path
+
+
 def _parse_args(parser: argparse.ArgumentParser, argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "-b",
@@ -297,6 +316,15 @@ def _parse_args(parser: argparse.ArgumentParser, argv: list[str] | None = None) 
         default=None,
         nargs="?",
         help="Path to key file or 64-digit hex key (default: encrypted_backup.key)",
+    )
+    parser.add_argument(
+        "-o",
+        "--output",
+        dest="output",
+        nargs="?",
+        const="",
+        default=None,
+        help="Write decrypted payload (with -o alone or empty: <backup without .crypt15> in cwd; or specify file path)",
     )
     parser.add_argument(
         "-g",
@@ -356,6 +384,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     try:
+        output_path = (
+            _resolve_output_path(args.backup or "wa.db.crypt15", args.output)
+            if args.output is not None
+            else None
+        )
         main_key = _load_main_key(args.key)
     except ValueError as exc:
         parser.error(str(exc))
@@ -373,6 +406,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     iv_offset, payload_offset, compressed, payload, payload_type = match
+    if output_path is not None:
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_bytes(payload)
     print(
         _format_match(
             iv_offset=iv_offset,
@@ -385,6 +421,8 @@ def main(argv: list[str] | None = None) -> int:
             payload_type=payload_type,
         )
     )
+    if output_path is not None:
+        print(f"[+] Decrypted payload written to: {output_path}")
     return 0
 
 
