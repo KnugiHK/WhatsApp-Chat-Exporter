@@ -906,7 +906,7 @@ def _get_reactions(db, data):
 
 
 def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separate_media=True, fix_dot_files=False,
-          embed_exif=False, rename_media=False, timezone_offset=0):
+          embed_exif=False, rename_media=False, timing=None):
     """
     Process WhatsApp media files from the database.
 
@@ -921,7 +921,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         fix_dot_files: Whether to fix media files with leading dot in the name
         embed_exif: Whether to embed EXIF timestamp in media files
         rename_media: Whether to rename media files with timestamp prefix
-        timezone_offset: Hours offset from UTC for timestamp formatting
+        timing: Timing info for timestamp formatting
     """
     c = db.cursor()
     total_row_number = _get_media_count(
@@ -955,7 +955,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         while (content := _fetch_row_safely(content_cursor)) is not None:
             found = _process_single_media(
                 data, content, resolved_media_folder, mime, separate_media, created_dirs,
-                fix_dot_files, embed_exif, rename_media, timezone_offset)
+                fix_dot_files, embed_exif, rename_media, timing)
             if found is not None:
                 looked_up += 1
                 missing += not found
@@ -1126,7 +1126,7 @@ def _try_stat_file(path: str) -> os.stat_result | None:
 
 def _process_single_media(
         data, content, media_folder, mime, separate_media, created_dirs, 
-        fix_dot_files=False, embed_exif=False, rename_media=False, timezone_offset=0,
+        fix_dot_files=False, embed_exif=False, rename_media=False, timing=None,
     ):
     """
     Process a single media file. Returns whether its file exists, or None if the
@@ -1205,7 +1205,7 @@ def _process_single_media(
             if embed_exif or rename_media:
                 final_path = process_media_with_timestamp(
                     file_path, new_path, message.timestamp,
-                    timezone_offset, embed_exif, rename_media
+                    timing, embed_exif, rename_media
                 )
             else:
                 final_path = new_path
@@ -1215,7 +1215,7 @@ def _process_single_media(
             # Create a copy with timestamp processing in the same folder
             final_path = process_media_with_timestamp(
                 file_path, file_path, message.timestamp,
-                timezone_offset, embed_exif, rename_media
+                timing, embed_exif, rename_media
             )
         else:
             final_path = file_path

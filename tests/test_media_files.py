@@ -6,7 +6,7 @@ from pathlib import Path
 from unittest.mock import patch
 from Whatsapp_Chat_Exporter import android_handler, ios_handler
 from Whatsapp_Chat_Exporter.android_handler import _process_single_media
-from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message
+from Whatsapp_Chat_Exporter.data_model import ChatCollection, ChatStore, Message, Timing
 from Whatsapp_Chat_Exporter.utility import Device, _to_html_media_path
 
 import logging
@@ -17,7 +17,7 @@ from Whatsapp_Chat_Exporter.__main__ import handle_media_directory, validate_arg
 import sys
 import time
 import pytest
-from datetime import datetime
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 from Whatsapp_Chat_Exporter import __main__ as exporter_main
@@ -968,10 +968,10 @@ def test_in_place_does_not_copy_onto_itself(tmp_path):
     photo.write_bytes(b"not really a jpeg")
     with patch.object(media_timestamp, "embed_exif_timestamp", return_value=True) as embed:
         final = media_timestamp.process_media_with_timestamp(
-            str(photo), str(photo), 1704067200, 0, embed_exif=True, rename_media=False)
+            str(photo), str(photo), 1704067200, Timing(0), embed_exif=True, rename_media=False)
     assert final == str(photo)
     assert photo.read_bytes() == b"not really a jpeg"
-    embed.assert_called_once_with(str(photo), 1704067200, 0)
+    embed.assert_called_once_with(str(photo), 1704067200, timezone.utc)
 
 
 def test_copy_to_another_path_still_copies(tmp_path):
@@ -981,7 +981,7 @@ def test_copy_to_another_path_still_copies(tmp_path):
     dest.parent.mkdir()
     with patch.object(media_timestamp, "embed_exif_timestamp", return_value=True):
         final = media_timestamp.process_media_with_timestamp(
-            str(photo), str(dest), 1704067200, 0, embed_exif=True, rename_media=False)
+            str(photo), str(dest), 1704067200, Timing(0), embed_exif=True, rename_media=False)
     assert final == str(dest) and dest.read_bytes() == b"x" and photo.exists()
 
 
@@ -994,7 +994,7 @@ def test_unusable_timestamps_skip_the_timestamp_operations(tmp_path, timestamp):
     dest.parent.mkdir()
     with patch.object(media_timestamp, "embed_exif_timestamp", return_value=True) as embed:
         final = media_timestamp.process_media_with_timestamp(
-            str(photo), str(dest), timestamp, 0, embed_exif=True, rename_media=True)
+            str(photo), str(dest), timestamp, Timing(0), embed_exif=True, rename_media=True)
     assert final == str(dest) and dest.read_bytes() == b"x"
     embed.assert_not_called()
 
@@ -1003,7 +1003,7 @@ def test_valid_timestamp_renames_the_file(tmp_path):
     photo = tmp_path / "IMG-1.jpg"
     photo.write_bytes(b"x")
     final = media_timestamp.process_media_with_timestamp(
-        str(photo), str(photo), 1704067200, 0, embed_exif=False, rename_media=True)
+        str(photo), str(photo), 1704067200, Timing(0), embed_exif=False, rename_media=True)
     assert final == str(tmp_path / "2024-01-01_00-00-00_IMG-1.jpg")
 
 
@@ -1013,7 +1013,7 @@ def test_valid_timestamp_renames_the_file(tmp_path):
 ])
 def test_formatters_fall_back_to_the_epoch_for_out_of_range_values(fmt, expected):
     # Millisecond-scale values are out of fromtimestamp's range on every platform.
-    assert media_timestamp.format_timestamp(1672531200000, 0, fmt) == expected
+    assert media_timestamp.format_timestamp(1672531200000, timezone.utc, fmt) == expected
 
 
 def test_formatters_render_pre_epoch_timestamps_on_posix():
@@ -1022,10 +1022,10 @@ def test_formatters_render_pre_epoch_timestamps_on_posix():
     if sys.platform == "win32":
         pytest.skip("Windows raises OSError 22 for negative timestamps")
     assert media_timestamp.format_timestamp(
-        -2064145.68, 0, media_timestamp.TimestampFormat.FILENAME
+        -2064145.68, timezone.utc, media_timestamp.TimestampFormat.FILENAME
     ) == "1969-12-08_02-37-34"
     assert media_timestamp.format_timestamp(
-        -2064145.68, 0, media_timestamp.TimestampFormat.EXIF
+        -2064145.68, timezone.utc, media_timestamp.TimestampFormat.EXIF
     ) == "1969:12:08 02:37:34"
 
 
@@ -1033,10 +1033,10 @@ def test_formatters_survive_the_windows_oserror():
     with patch.object(media_timestamp, "datetime",
                       SimpleNamespace(fromtimestamp=windows_fromtimestamp)):
         assert media_timestamp.format_timestamp(
-            -2064145.68, 0, media_timestamp.TimestampFormat.FILENAME
+            -2064145.68, timezone.utc, media_timestamp.TimestampFormat.FILENAME
         ) == "1970-01-01_00-00-00"
         assert media_timestamp.format_timestamp(
-            -2064145.68, 0, media_timestamp.TimestampFormat.EXIF
+            -2064145.68, timezone.utc, media_timestamp.TimestampFormat.EXIF
         ) == "1970:01:01 00:00:00"
 
 
@@ -1055,7 +1055,8 @@ def test_media_timestamps_use_the_same_zone_as_the_messages(tmp_path, monkeypatc
     with patch.object(exporter_main, "android_handler") as handler:
         exporter_main.process_messages(args, ChatCollection())
     timing = handler.messages.call_args.args[3]
-    media_offset = handler.media.call_args.args[-1]
+    media_timing = handler.media.call_args.args[-1]
+    media_tz = media_timing.tz
 
     monkeypatch.setenv("TZ", "CET-1CEST,M3.5.0,M10.5.0/3")
     time.tzset()
@@ -1063,10 +1064,10 @@ def test_media_timestamps_use_the_same_zone_as_the_messages(tmp_path, monkeypatc
         for timestamp, expected in ((1736064120, winter), (1751754600, summer)):
             assert timing.format_timestamp(timestamp, "%Y-%m-%d %H:%M:%S") == expected
             assert media_timestamp.format_timestamp(
-                timestamp, media_offset, media_timestamp.TimestampFormat.FILENAME
+                timestamp, media_tz, media_timestamp.TimestampFormat.FILENAME
             ) == expected.replace(" ", "_").replace(":", "-")
             assert media_timestamp.format_timestamp(
-                timestamp, media_offset, media_timestamp.TimestampFormat.EXIF
+                timestamp, media_tz, media_timestamp.TimestampFormat.EXIF
             ) == expected.replace("-", ":")
     finally:
         monkeypatch.undo()

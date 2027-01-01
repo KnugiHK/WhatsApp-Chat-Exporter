@@ -5,7 +5,7 @@ Media timestamp utilities for embedding EXIF data and renaming files.
 import os
 import logging
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 from Whatsapp_Chat_Exporter.data_model import Timing
 
@@ -25,40 +25,22 @@ class TimestampFormat(str, Enum):
     EXIF = "%Y:%m:%d %H:%M:%S"
 
 
-def _safe_fromtimestamp(timestamp: float, timezone_offset: int | None) -> datetime:
-    """Datetime for a timestamp, falling back to the Unix epoch when the value
-    cannot be rendered (e.g. negative timestamps on Windows)."""
-    tz = Timing(timezone_offset).tz
-    try:
-        return datetime.fromtimestamp(timestamp, tz)
-    except (OSError, OverflowError, ValueError):
-        return datetime.fromtimestamp(0, tz)
-
-
 def format_timestamp(
     timestamp: float,
-    timezone_offset: int = 0,
+    tz: timezone | None = None,
     fmt: TimestampFormat = TimestampFormat.FILENAME,
 ) -> str:
-    """
-    Format a Unix timestamp for filenames or EXIF DateTime fields.
-
-    Args:
-        timestamp: Unix timestamp (seconds)
-        timezone_offset: Hours offset from UTC
-        fmt: Target format (TimestampFormat.FILENAME or TimestampFormat.EXIF)
-
-    Returns:
-        Formatted timestamp string.
-    """
-    dt = _safe_fromtimestamp(timestamp, timezone_offset)
+    try:
+        dt = datetime.fromtimestamp(timestamp, tz)
+    except (OSError, OverflowError, ValueError):
+        dt = datetime.fromtimestamp(0, tz)
     return dt.strftime(fmt.value)
 
 
 def generate_timestamped_filename(
     original_path: str,
     timestamp: float,
-    timezone_offset: int = 0
+    tz: timezone | None = None
 ) -> str:
     """
     Generate a new filename with timestamp prefix.
@@ -66,7 +48,7 @@ def generate_timestamped_filename(
     Args:
         original_path: Original file path
         timestamp: Unix timestamp (seconds)
-        timezone_offset: Hours offset from UTC
+        tz: Timezone info
 
     Returns:
         New filename with format: YYYY-MM-DD_HH-MM-SS_original-name.ext
@@ -75,7 +57,7 @@ def generate_timestamped_filename(
     original_name = os.path.basename(original_path)
     timestamp_prefix = format_timestamp(
         timestamp,
-        timezone_offset,
+        tz,
         TimestampFormat.FILENAME
     )
     new_name = f"{timestamp_prefix}_{original_name}"
@@ -85,7 +67,7 @@ def generate_timestamped_filename(
 def embed_exif_timestamp(
     file_path: str,
     timestamp: float,
-    timezone_offset: int = 0
+    tz: timezone | None = None
 ) -> bool:
     """
     Embed timestamp in EXIF data for supported image formats.
@@ -93,7 +75,7 @@ def embed_exif_timestamp(
     Args:
         file_path: Path to the image file
         timestamp: Unix timestamp (seconds)
-        timezone_offset: Hours offset from UTC
+        tz: Timezone info
 
     Returns:
         True if successful, False otherwise
@@ -109,7 +91,7 @@ def embed_exif_timestamp(
         return False
 
     try:
-        exif_datetime = format_timestamp(timestamp, timezone_offset, TimestampFormat.EXIF)
+        exif_datetime = format_timestamp(timestamp, tz, TimestampFormat.EXIF)
         exif_datetime_bytes = exif_datetime.encode('utf-8')
 
         # Try to load existing EXIF data
@@ -164,7 +146,7 @@ def process_media_with_timestamp(
     source_path: str,
     dest_path: str,
     timestamp: float | None,
-    timezone_offset: int = 0,
+    timing: Timing | None = None,
     embed_exif: bool = False,
     rename_media: bool = False
 ) -> str:
@@ -175,13 +157,15 @@ def process_media_with_timestamp(
         source_path: Source file path
         dest_path: Destination file path (may be modified if renaming)
         timestamp: Unix timestamp (seconds), or None if unavailable
-        timezone_offset: Hours offset from UTC
+        timing: Timing info
         embed_exif: Whether to embed EXIF timestamp
         rename_media: Whether to rename file with timestamp prefix
 
     Returns:
         Final destination path (may differ from dest_path if renamed)
     """
+    tz = timing.tz if isinstance(timing, Timing) else None
+
     # If no valid timestamp available, just copy
     if timestamp is None or timestamp <= 0:
         logger.warning(
@@ -193,7 +177,7 @@ def process_media_with_timestamp(
     # Determine final path
     final_path = dest_path
     if rename_media:
-        final_path = generate_timestamped_filename(dest_path, timestamp, timezone_offset)
+        final_path = generate_timestamped_filename(dest_path, timestamp, tz)
 
     # Handle duplicate filenames
     if os.path.exists(final_path) and final_path != source_path:
@@ -206,6 +190,6 @@ def process_media_with_timestamp(
 
     # Embed EXIF if requested
     if embed_exif:
-        embed_exif_timestamp(final_path, timestamp, timezone_offset)
+        embed_exif_timestamp(final_path, timestamp, tz)
 
     return final_path

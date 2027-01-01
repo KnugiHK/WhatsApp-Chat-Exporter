@@ -625,7 +625,7 @@ def process_message_text(message, content):
 
 
 def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separate_media=False, fix_dot_files=False,
-          embed_exif=False, rename_media=False, timezone_offset=0):
+          embed_exif=False, rename_media=False, timing=None):
     """Process media files from WhatsApp messages."""
     c = db.cursor()
 
@@ -697,7 +697,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
         for content in c:
             if not process_media_item(
                 content, data, media_folder, mime, separate_media, created_dirs, fix_dot_files,
-                embed_exif, rename_media, timezone_offset, own_identity=own_identity):
+                embed_exif, rename_media, timing, own_identity=own_identity):
                 missing += 1
             pbar.update(1)
         total_time = pbar.format_dict['elapsed']
@@ -708,7 +708,7 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
 
 def process_media_item(
         content, data, media_folder, mime, separate_media, created_dirs, fix_dot_files=False,
-        embed_exif=False, rename_media=False, timezone_offset=0, *, own_identity=None):
+        embed_exif=False, rename_media=False, timing=None, *, own_identity=None):
     """Process a single media item. Returns whether its file exists."""
     file_path = f"{media_folder}/Message/{content['ZMEDIALOCALPATH']}"
     current_chat = data.get_chat(content["ZCONTACTJID"])
@@ -755,7 +755,7 @@ def process_media_item(
             if embed_exif or rename_media:
                 final_path = process_media_with_timestamp(
                     file_path, new_path, message.timestamp,
-                    timezone_offset, embed_exif, rename_media
+                    timing, embed_exif, rename_media
                 )
             else:
                 final_path = new_path
@@ -764,7 +764,7 @@ def process_media_item(
             # Handle in-place processing when not separating
             final_path = process_media_with_timestamp(
                 file_path, file_path, message.timestamp,
-                timezone_offset, embed_exif, rename_media
+                timing, embed_exif, rename_media
             )
         else:
             final_path = file_path
