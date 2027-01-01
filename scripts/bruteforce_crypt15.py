@@ -3,7 +3,7 @@ import os
 import secrets
 import shlex
 import sqlite3
-import struct
+import json
 import tempfile
 import string
 import argparse
@@ -123,6 +123,25 @@ def _has_zlib_header(data: bytes) -> bool:
     return len(data) >= 2 and (((data[0] << 8) + data[1]) % 31 == 0)
 
 
+def _is_json_payload(data: bytes) -> bool:
+    stripped = data.strip()
+    if not stripped or stripped[:1] not in (b"{", b"["):
+        return False
+    try:
+        json.loads(stripped.decode("utf-8"))
+        return True
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return False
+
+
+def _payload_kind(payload: bytes) -> str | None:
+    if payload.startswith(b"SQLite"):
+        return "SQLite"
+    if _is_json_payload(payload):
+        return "JSON"
+    return None
+
+
 def _format_match(
     iv_offset: int,
     payload_offset: int,
@@ -130,7 +149,8 @@ def _format_match(
     tag: bytes,
     footer: bytes,
     compressed: bytes,
-    database_bytes: bytes,
+    payload_bytes: bytes,
+    payload_type: str,
 ) -> str:
     return "\n".join(
         [
@@ -138,11 +158,12 @@ def _format_match(
             "=== Crypt15 Match Verified ===",
             f"  IV offset      : {iv_offset} (slice [{iv_offset}:{iv_offset + 16}], hex: {iv.hex()})",
             f"  Payload offset : {payload_offset} (ciphertext [{payload_offset}:-{BACK}])",
+            f"  Payload type   : {payload_type}",
             f"  GCM tag        : {tag.hex()} ([-{BACK}:-{BACK + TAG_SIZE}])",
             f"  Footer tail    : {footer.hex()}",
             f"  Compressed hdr : {compressed[:10].hex()} ({compressed[:10]!r})",
-            f"  SQLite magic   : {database_bytes[:16]!r}",
-            f"  SQLite size    : {len(database_bytes):,} bytes",
+            f"  Payload magic  : {payload_bytes[:16]!r}",
+            f"  Payload size   : {len(payload_bytes):,} bytes",
             "==============================",
         ]
     )
@@ -154,7 +175,7 @@ def _scan_candidate_pairs(
     iv_candidates: list[int],
     db_candidates: list[int],
     tag: bytes,
-) -> tuple[int, int, bytes, bytes] | None:
+) -> tuple[int, int, bytes, bytes, str] | None:
     max_cand = max(iv_candidates + db_candidates, default=0)
     sample_end = min(len(database) - BACK, max_cand + 16)
     header_sample = database[:sample_end]
@@ -176,12 +197,13 @@ def _scan_candidate_pairs(
 
             try:
                 compressed = AES.new(main_key, AES.MODE_GCM, iv).decrypt_and_verify(ciphertext, tag)
-                db = zlib.decompress(compressed)
+                payload = zlib.decompress(compressed)
             except (ValueError, zlib.error):
                 continue
 
-            if db.startswith(b"SQLite"):
-                return i, j, compressed, db
+            kind = _payload_kind(payload)
+            if kind is not None:
+                return i, j, compressed, payload, kind
 
     return None
 
@@ -190,7 +212,7 @@ def _find_crypt15_offsets(
     database: bytes,
     main_key: bytes,
     max_scan: int = MAX_SCAN,
-) -> tuple[int, int, bytes, bytes] | None:
+) -> tuple[int, int, bytes, bytes, str] | None:
     tag = database[-BACK : -BACK + TAG_SIZE]
     limit = min(max_scan, len(database) - BACK)
 
@@ -350,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[!] Not found within MAX_SCAN={args.max_scan}. Try increasing -m/--max-scan.")
         return 1
 
-    iv_offset, payload_offset, compressed, db = match
+    iv_offset, payload_offset, compressed, payload, payload_type = match
     print(
         _format_match(
             iv_offset=iv_offset,
@@ -359,7 +381,8 @@ def main(argv: list[str] | None = None) -> int:
             tag=database[-BACK : -BACK + TAG_SIZE],
             footer=database[-16:],
             compressed=compressed,
-            database_bytes=db,
+            payload_bytes=payload,
+            payload_type=payload_type,
         )
     )
     return 0
