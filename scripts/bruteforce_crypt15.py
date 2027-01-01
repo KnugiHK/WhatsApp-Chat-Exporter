@@ -40,7 +40,7 @@ if __name__ == "__main__":
     main_key, hex_key = _extract_encrypted_key(key)
 
     if len(database) < BACK + TAG_SIZE:
-        print("File too short for footer and GCM tag.")
+        print("[!] Error: File too short for footer and GCM tag.")
         exit(1)
 
     tag = database[-BACK : -BACK + TAG_SIZE]
@@ -49,6 +49,8 @@ if __name__ == "__main__":
     iv_candidates = list(dict.fromkeys([8, 7] + list(range(limit))))
     db_candidates = list(dict.fromkeys([135, database[0] + 1, database[0] + 2] + list(range(limit))))
     header_sample = database[: min(len(database), max(iv_candidates + db_candidates) + 16)]
+
+    print(f"[*] Scanning crypt15 offsets (IVs: {len(iv_candidates)}, payloads: {len(db_candidates)}, tag_back: {BACK})...")
 
     for i in iv_candidates:
         iv = database[i : i + 16]
@@ -73,8 +75,18 @@ if __name__ == "__main__":
                 continue
 
             if db[0:6] == b"SQLite":
-                print(f"Found!\nIV: {i}\nOffset: {j}")
-                print(db_compressed[:10])
+                print(
+                    "\n"
+                    "=== Crypt15 Match Verified ===\n"
+                    f"  IV offset      : {i} (slice [{i}:{i + 16}], hex: {iv.hex()})\n"
+                    f"  Payload offset : {j} (ciphertext [{j}:-{BACK}])\n"
+                    f"  GCM tag        : {tag.hex()} ([-{BACK}:-{BACK + TAG_SIZE}])\n"
+                    f"  Footer tail    : {database[-16:].hex()}\n"
+                    f"  Compressed hdr : {db_compressed[:10].hex()} ({db_compressed[:10]!r})\n"
+                    f"  SQLite magic   : {db[:16]!r}\n"
+                    f"  SQLite size    : {len(db):,} bytes\n"
+                    "=============================="
+                )
                 exit()
 
-    print("Not found! Try to increase maximum search.")
+    print(f"[!] Not found within MAX_SCAN={MAX_SCAN}. Try increasing MAX_SCAN.")
