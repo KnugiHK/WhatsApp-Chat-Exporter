@@ -1,5 +1,9 @@
 import hmac
 import os
+import secrets
+import shlex
+import sqlite3
+import tempfile
 import string
 import argparse
 import javaobj
@@ -7,6 +11,7 @@ import sys
 import zlib
 from getpass import getpass
 from hashlib import sha256
+from pathlib import Path
 from Crypto.Cipher import AES
 
 TAG_SIZE = 16
@@ -97,6 +102,50 @@ def _find_crypt15_offsets(database: bytes, main_key: bytes) -> tuple[int, int, b
     return None
 
 
+def _build_sqlite_payload() -> bytes:
+    """Create a real SQLite database in a temporary directory and return its bytes."""
+    with tempfile.TemporaryDirectory() as tmp_dir:
+        db_path = Path(tmp_dir) / "fixture.db"
+        conn = sqlite3.connect(db_path)
+        try:
+            conn.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT)")
+            conn.execute("INSERT INTO messages (body) VALUES ('fixture row 1'), ('fixture row 2')")
+            conn.commit()
+        finally:
+            conn.close()
+        return db_path.read_bytes()
+
+
+def _generate_fixture(output_path: str, max_offset: int = 1024) -> tuple[str, int, int]:
+    """Generate a crypt15-like test fixture with random (including large) offsets."""
+    main_key = secrets.token_bytes(32)
+    iv = secrets.token_bytes(16)
+    footer = secrets.token_bytes(16)
+
+    # Allow large offsets (e.g. > 256 or > MAX_SCAN to stress-test bounds)
+    max_iv_offset = max(0, max_offset - 17)
+    iv_offset = secrets.randbelow(max_iv_offset + 1)
+    min_payload_offset = iv_offset + 16
+    payload_offset = min_payload_offset + secrets.randbelow(
+        max(1, max_offset - min_payload_offset + 1)
+    )
+
+    sqlite_payload = _build_sqlite_payload()
+    compressed = zlib.compress(sqlite_payload, level=secrets.randbelow(9) + 1)
+
+    cipher = AES.new(main_key, AES.MODE_GCM, iv)
+    ciphertext, tag = cipher.encrypt_and_digest(compressed)
+
+    header = bytearray(secrets.token_bytes(payload_offset))
+    header[0] = min(255, max(0, payload_offset - 1))  # byte header can't encode > 255
+    header[iv_offset : iv_offset + 16] = iv
+
+    fixture = bytes(header) + ciphertext + tag + footer
+    Path(output_path).write_bytes(fixture)
+
+    return main_key.hex(), iv_offset, payload_offset
+
+
 def _parse_args(parser: argparse.ArgumentParser, argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "-b",
@@ -113,7 +162,20 @@ def _parse_args(parser: argparse.ArgumentParser, argv: list[str] | None = None) 
         nargs="?",
         help="Path to key file or 64-digit hex key (default: encrypted_backup.key)",
     )
+    parser.add_argument(
+        "-g",
+        "--generate-fixture",
+        dest="generate_fixture",
+        nargs="?",
+        const="db.crypt15",
+        default=None,
+        metavar="FILE",
+        help="Generate a test fixture with random offsets (default: db.crypt15)",
+    )
     args = parser.parse_args(argv)
+
+    if args.generate_fixture is not None:
+        return args
 
     if args.backup is None:
         args.backup = "wa.db.crypt15"
@@ -141,6 +203,13 @@ def _load_main_key(key_arg: str) -> bytes:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Brute-force WhatsApp crypt15 offsets.")
     args = _parse_args(parser, argv)
+
+    if args.generate_fixture is not None:
+        hex_key, iv_offset, payload_offset = _generate_fixture(args.generate_fixture)
+        cmd = [Path(sys.executable).name, sys.argv[0], "-b", args.generate_fixture, "-k", hex_key]
+        print(f"[+] Generated fixture: {args.generate_fixture} (IV={iv_offset}, payload={payload_offset})")
+        print(f"[*] Test command: {shlex.join(cmd)}")
+        return 0
 
     try:
         main_key = _load_main_key(args.key)
