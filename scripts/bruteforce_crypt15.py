@@ -61,9 +61,13 @@ def _format_match(
     )
 
 
-def _find_crypt15_offsets(database: bytes, main_key: bytes) -> tuple[int, int, bytes, bytes] | None:
+def _find_crypt15_offsets(
+    database: bytes,
+    main_key: bytes,
+    max_scan: int = MAX_SCAN,
+) -> tuple[int, int, bytes, bytes] | None:
     tag = database[-BACK : -BACK + TAG_SIZE]
-    limit = min(MAX_SCAN, len(database) - BACK)
+    limit = min(max_scan, len(database) - BACK)
 
     iv_candidates = list(dict.fromkeys([8, 7, *range(limit)]))
     db_candidates = list(dict.fromkeys([135, database[0] + 1, database[0] + 2, *range(limit)]))
@@ -172,6 +176,14 @@ def _parse_args(parser: argparse.ArgumentParser, argv: list[str] | None = None) 
         metavar="FILE",
         help="Generate a test fixture with random offsets (default: db.crypt15)",
     )
+    parser.add_argument(
+        "-m",
+        "--max-scan",
+        dest="max_scan",
+        type=int,
+        default=MAX_SCAN,
+        help=f"Maximum offset to scan during brute-force (default: {MAX_SCAN})",
+    )
     args = parser.parse_args(argv)
 
     if args.generate_fixture is not None:
@@ -223,9 +235,9 @@ def main(argv: list[str] | None = None) -> int:
         print("[!] Error: File too short for footer and GCM tag.")
         return 1
 
-    match = _find_crypt15_offsets(database, main_key)
+    match = _find_crypt15_offsets(database, main_key, args.max_scan)
     if match is None:
-        print(f"[!] Not found within MAX_SCAN={MAX_SCAN}. Try increasing MAX_SCAN.")
+        print(f"[!] Not found within MAX_SCAN={args.max_scan}. Try increasing -m/--max-scan.")
         return 1
 
     iv_offset, payload_offset, compressed, db = match
