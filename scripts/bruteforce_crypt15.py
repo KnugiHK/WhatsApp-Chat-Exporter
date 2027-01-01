@@ -1,29 +1,22 @@
 import hmac
-import javaobj
+import sys
 import zlib
-from Crypto.Cipher import AES
 from hashlib import sha256
-from sys import exit
+import javaobj
+from Crypto.Cipher import AES
 
 TAG_SIZE = 16
 BACK = 32  # 16-byte GCM tag + 16-byte trailing footer
 MAX_SCAN = 512
 
 
-def _generate_hmac_of_hmac(key_stream):
-    key = hmac.new(
-        hmac.new(
-            b'\x00' * 32,
-            key_stream,
-            sha256
-        ).digest(),
-        b"backup encryption\x01",
-        sha256
-    )
-    return key.digest(), key_stream
+def _generate_hmac_of_hmac(key_stream: bytes) -> tuple[bytes, bytes]:
+    inner = hmac.new(b"\x00" * 32, key_stream, sha256).digest()
+    key = hmac.new(inner, b"backup encryption\x01", sha256).digest()
+    return key, key_stream
 
 
-def _extract_encrypted_key(keyfile):
+def _extract_encrypted_key(keyfile: bytes) -> tuple[bytes, bytes]:
     key_stream = b"".join(
         byte.to_bytes(1, "big", signed=True) for byte in javaobj.loads(keyfile)
     )
@@ -34,59 +27,101 @@ def _has_zlib_header(data: bytes) -> bool:
     return len(data) >= 2 and (((data[0] << 8) + data[1]) % 31 == 0)
 
 
-if __name__ == "__main__":
-    key = open("encrypted_backup.key", "rb").read()
-    database = open("wa.db.crypt15", "rb").read()
-    main_key, hex_key = _extract_encrypted_key(key)
+def _format_match(
+    iv_offset: int,
+    payload_offset: int,
+    iv: bytes,
+    tag: bytes,
+    footer: bytes,
+    compressed: bytes,
+    database_bytes: bytes,
+) -> str:
+    return "\n".join(
+        [
+            "",
+            "=== Crypt15 Match Verified ===",
+            f"  IV offset      : {iv_offset} (slice [{iv_offset}:{iv_offset + 16}], hex: {iv.hex()})",
+            f"  Payload offset : {payload_offset} (ciphertext [{payload_offset}:-{BACK}])",
+            f"  GCM tag        : {tag.hex()} ([-{BACK}:-{BACK + TAG_SIZE}])",
+            f"  Footer tail    : {footer.hex()}",
+            f"  Compressed hdr : {compressed[:10].hex()} ({compressed[:10]!r})",
+            f"  SQLite magic   : {database_bytes[:16]!r}",
+            f"  SQLite size    : {len(database_bytes):,} bytes",
+            "==============================",
+        ]
+    )
 
-    if len(database) < BACK + TAG_SIZE:
-        print("[!] Error: File too short for footer and GCM tag.")
-        exit(1)
 
+def _find_crypt15_offsets(database: bytes, main_key: bytes) -> tuple[int, int, bytes, bytes] | None:
     tag = database[-BACK : -BACK + TAG_SIZE]
     limit = min(MAX_SCAN, len(database) - BACK)
 
-    iv_candidates = list(dict.fromkeys([8, 7] + list(range(limit))))
-    db_candidates = list(dict.fromkeys([135, database[0] + 1, database[0] + 2] + list(range(limit))))
-    header_sample = database[: min(len(database), max(iv_candidates + db_candidates) + 16)]
+    iv_candidates = list(dict.fromkeys([8, 7, *range(limit)]))
+    db_candidates = list(dict.fromkeys([135, database[0] + 1, database[0] + 2, *range(limit)]))
+    sample_end = min(len(database), max(iv_candidates + db_candidates) + 16)
+    header_sample = database[:sample_end]
 
-    print(f"[*] Scanning crypt15 offsets (IVs: {len(iv_candidates)}, payloads: {len(db_candidates)}, tag_back: {BACK})...")
+    print(
+        f"[*] Scanning crypt15 offsets "
+        f"(IVs: {len(iv_candidates)}, payloads: {len(db_candidates)}, tag_back: {BACK})..."
+    )
 
     for i in iv_candidates:
         iv = database[i : i + 16]
         if len(iv) < 16:
             continue
+
         for j in db_candidates:
             if j + 2 > len(header_sample):
                 continue
-            cipher = AES.new(main_key, AES.MODE_GCM, iv)
-            if not _has_zlib_header(cipher.decrypt(header_sample[j : j + 2])):
+            if not _has_zlib_header(AES.new(main_key, AES.MODE_GCM, iv).decrypt(header_sample[j : j + 2])):
                 continue
 
-            db_ciphertext = database[j:-BACK]
-            if not db_ciphertext:
+            ciphertext = database[j:-BACK]
+            if not ciphertext:
                 continue
 
-            cipher = AES.new(main_key, AES.MODE_GCM, iv)
             try:
-                db_compressed = cipher.decrypt_and_verify(db_ciphertext, tag)
-                db = zlib.decompress(db_compressed)
+                compressed = AES.new(main_key, AES.MODE_GCM, iv).decrypt_and_verify(ciphertext, tag)
+                db = zlib.decompress(compressed)
             except (ValueError, zlib.error):
                 continue
 
-            if db[0:6] == b"SQLite":
-                print(
-                    "\n"
-                    "=== Crypt15 Match Verified ===\n"
-                    f"  IV offset      : {i} (slice [{i}:{i + 16}], hex: {iv.hex()})\n"
-                    f"  Payload offset : {j} (ciphertext [{j}:-{BACK}])\n"
-                    f"  GCM tag        : {tag.hex()} ([-{BACK}:-{BACK + TAG_SIZE}])\n"
-                    f"  Footer tail    : {database[-16:].hex()}\n"
-                    f"  Compressed hdr : {db_compressed[:10].hex()} ({db_compressed[:10]!r})\n"
-                    f"  SQLite magic   : {db[:16]!r}\n"
-                    f"  SQLite size    : {len(db):,} bytes\n"
-                    "=============================="
-                )
-                exit()
+            if db.startswith(b"SQLite"):
+                return i, j, compressed, db
 
-    print(f"[!] Not found within MAX_SCAN={MAX_SCAN}. Try increasing MAX_SCAN.")
+    return None
+
+
+def main() -> int:
+    with open("encrypted_backup.key", "rb") as key_file:
+        main_key, _ = _extract_encrypted_key(key_file.read())
+    with open("wa.db.crypt15", "rb") as db_file:
+        database = db_file.read()
+
+    if len(database) < BACK + TAG_SIZE:
+        print("[!] Error: File too short for footer and GCM tag.")
+        return 1
+
+    match = _find_crypt15_offsets(database, main_key)
+    if match is None:
+        print(f"[!] Not found within MAX_SCAN={MAX_SCAN}. Try increasing MAX_SCAN.")
+        return 1
+
+    iv_offset, payload_offset, compressed, db = match
+    print(
+        _format_match(
+            iv_offset=iv_offset,
+            payload_offset=payload_offset,
+            iv=database[iv_offset : iv_offset + 16],
+            tag=database[-BACK : -BACK + TAG_SIZE],
+            footer=database[-16:],
+            compressed=compressed,
+            database_bytes=db,
+        )
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
