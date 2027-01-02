@@ -1,3 +1,12 @@
+{% macro hd_badge(msg) %}
+    {% if msg.hd %}
+        {% if msg.sd_data %}
+            <a href="{{ msg.sd_data }}" title="Open the non-HD version" class="w3-tag w3-small w3-round w3-light-grey">HD</a>
+        {% else %}
+            <span class="w3-tag w3-small w3-round w3-light-grey">HD</span>
+        {% endif %}
+    {% endif %}
+{%- endmacro -%}
 <!DOCTYPE html>
 <html>
 	<head>
@@ -161,6 +170,7 @@
 									{% else %}
 										{% filter escape %}{{ msg.data }}{% endfilter %}
 									{% endif %}
+									{{ hd_badge(msg) }}
 									{% if msg.caption is not none %}
 									<div class="w3-container">
 										{{ msg.caption | urlize(none, true, '_blank') }}
@@ -247,6 +257,7 @@
 									{% else %}
 										{% filter escape %}{{ msg.data }}{% endfilter %}
 									{% endif %}
+									{{ hd_badge(msg) }}
 									{% if msg.caption is not none %}
 									<div class="w3-container">
 										{{ msg.caption | urlize(none, true, '_blank') }}
