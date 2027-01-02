@@ -751,6 +751,8 @@ def process_messages(args, data: ChatCollection) -> None:
             filter_chat, args.filter_empty, args.separate_media, args.fix_dot_files,
             args.embed_exif, args.rename_media, timing
         )
+        if args.android:
+            android_handler.merge_hd_media(db, data)
 
         # Process vcards
         message_handler.vcard(

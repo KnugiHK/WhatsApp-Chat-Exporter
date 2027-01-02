@@ -33,6 +33,9 @@ from Whatsapp_Chat_Exporter.utility import get_chat_condition, safe_name, bytes_
 from Whatsapp_Chat_Exporter.media_timestamp import process_media_with_timestamp
 
 
+# message_association.association_type of an HD copy (7 = video, 12 = photo)
+HD_ASSOCIATION_TYPES = (7, 12)
+
 _MENTION_RE = re.compile(r"@(\d+)\b(?![.-]\w)", re.ASCII)
 
 
@@ -964,6 +967,47 @@ def media(db, data, media_folder, filter_date, filter_chat, filter_empty, separa
     logging.info(
         f"Processed {total_row_number} media in {convert_time_unit(total_time)}")
     log_missing_media(missing, looked_up, media_folder)
+
+
+def merge_hd_media(db, data):
+    """
+    Show media sent in HD once, as WhatsApp does. WhatsApp stores the HD copy as a
+    second message (child) linked to the standard one (parent).
+    """
+    c = db.cursor()
+    try:
+        c.execute(f"""SELECT child_message_row_id, parent_message_row_id
+                      FROM message_association
+                      WHERE association_type IN {HD_ASSOCIATION_TYPES}""")
+        parents = {row[0]: row[1] for row in c.fetchall()}
+    except sqlite3.OperationalError as e:
+        # Databases of older WhatsApp versions do not have this table
+        logging.debug(f'Got sql error "{e}" in merge_hd_media, HD media not merged.\n')
+        return
+
+    for chat in data._chats.values():
+        merged_keys = {}
+        for child_id in [i for i in chat.keys() if i in parents]:
+            child = chat.get_message(child_id)
+            parent = chat.get_message(parents[child_id])
+            # Leave anything that is not a plain pair of media messages as it is
+            if parent is None or not parent.media or not child.media or parent.hd:
+                continue
+            if child.mime != "media":  # The HD file exists
+                parent.hd = True
+                parent.sd_data = parent.data if parent.mime != "media" else None
+                for key in ("data", "mime", "original_mime", "meta", "file_name", "file_size", "file_type"):
+                    setattr(parent, key, getattr(child, key))
+                parent.thumb = child.thumb or parent.thumb
+            if parent.caption is None:
+                parent.caption = child.caption
+            parent.reactions = {**child.reactions, **parent.reactions}
+            merged_keys[child.key_id] = parent.key_id
+            chat.delete_message(child_id)
+
+        if merged_keys:
+            for message in chat.values():
+                message.reply = merged_keys.get(message.reply, message.reply)
 
 
 # Helper functions for media processing

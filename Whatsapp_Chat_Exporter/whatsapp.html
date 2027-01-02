@@ -1,3 +1,12 @@
+{% macro hd_badge(msg) %}
+    {% if msg.hd %}
+        {% if msg.sd_data %}
+            <a href="{{ msg.sd_data }}" title="Open the non-HD version" class="inline-block mt-1 px-1.5 rounded bg-black/10 text-[10px] font-bold text-[#667781]">HD</a>
+        {% else %}
+            <span class="inline-block mt-1 px-1.5 rounded bg-black/10 text-[10px] font-bold text-[#667781]">HD</span>
+        {% endif %}
+    {% endif %}
+{%- endmacro -%}
 <!DOCTYPE html>
 <html>
     <head>
@@ -438,6 +447,7 @@
                                             {% else %}
                                                 {{ msg.data }}
                                             {% endif %}
+                                            {{ hd_badge(msg) }}
                                             {% if msg.caption is not none %}
                                                 <p class='mt-1 {% if "audio/" in msg.mime %}text-[#808080]{% endif %}'>
                                                     {{ msg.caption | urlize(none, true, '_blank') }}
@@ -565,6 +575,7 @@
                                             {% else %}
                                                 {{ msg.data }}
                                             {% endif %}
+                                            {{ hd_badge(msg) }}
                                             {% if msg.caption is not none %}
                                                 <p class='mt-1 {% if "audio/" in msg.mime %}text-[#808080]{% endif %}'>
                                                     {{ msg.caption | urlize(none, true, '_blank') }}

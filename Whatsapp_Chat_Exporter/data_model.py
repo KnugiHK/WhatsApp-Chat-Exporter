@@ -417,6 +417,9 @@ class Message:
         # Android specific: size in bytes and uppercase file extension (if file exists)
         self.file_size = None
         self.file_type = None
+        # Android specific: True if data is the HD copy, with the standard copy (if any) in sd_data
+        self.hd = False
+        self.sd_data = None
         self.sticker = False
         self.reactions = {}
         self.poll = None
@@ -430,7 +433,7 @@ class Message:
         """
         # "media" as the MIME type marks a file that is not in the export
         if self.mime == "media" and existing.media and existing.mime != "media":
-            for key in ("data", "mime", "meta", "file_name", "file_size", "file_type"):
+            for key in ("data", "mime", "meta", "file_name", "file_size", "file_type", "hd", "sd_data"):
                 # Exports of older versions have no file name, size and type
                 if getattr(existing, key) is not None:
                     setattr(self, key, getattr(existing, key))
